@@ -18,7 +18,7 @@ internal sealed record InstallOptions(
 internal static class InstallerService
 {
     public const string AppDisplayName = "AuxHop";
-    public const string AppVersion = "1.6.6";
+    public const string AppVersion = "1.6.7";
     public const string PublisherName = "AuxHop Labs";
     public const string RepoUrl = "https://github.com/deshanFdo/bluetooth-AUX";
 
@@ -498,6 +498,27 @@ internal static class InstallerService
         });
     }
 
+    internal static void EnsureDefaultShortcuts(bool createStartMenu = true, bool createDesktop = true)
+    {
+        if (!File.Exists(DefaultExePath)) return;
+        if (createStartMenu && !File.Exists(StartMenuShortcutPath))
+        {
+            try
+            {
+                CreateShortcut(StartMenuShortcutPath, DefaultExePath, DefaultInstallDir, "AuxHop Dynamic Island Audio Switcher");
+            }
+            catch { }
+        }
+        if (createDesktop && !File.Exists(DesktopShortcutPath))
+        {
+            try
+            {
+                CreateShortcut(DesktopShortcutPath, DefaultExePath, DefaultInstallDir, "AuxHop Dynamic Island Audio Switcher");
+            }
+            catch { }
+        }
+    }
+
     /// <summary>
     /// Silent in-place upgrade used by the in-app updater: keeps the user's existing shortcut/startup choices and
     /// settings, replaces the installed binary with the (already SHA-256 verified) running exe, removes superseded
@@ -511,6 +532,11 @@ internal static class InstallerService
         bool desktop = File.Exists(DesktopShortcutPath)
                     || File.Exists(WaveDockDesktopShortcutPath)
                     || File.Exists(LegacyDesktopShortcutPath);
+        if (!startMenu && !desktop)
+        {
+            startMenu = true;
+            desktop = true;
+        }
         bool startup = false;
         try
         {

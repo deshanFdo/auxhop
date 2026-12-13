@@ -6,9 +6,9 @@
 > Don't. AuxHop docks an iOS-inspired Dynamic Island at the top edge of your screen so you can switch AUX, Bluetooth headsets, speakers, and microphones in a single click — without touching a cable.
 
 - **Live Website & Download:** https://audio-switch.vercel.app
-- **Windows Download (`v1.6.6`, Self-Contained):** https://audio-switch.vercel.app/download
-- **Ubuntu / Debian `.deb` (`v1.6.6`, Self-Contained):** https://audio-switch.vercel.app/download-deb
-- **Linux Generic `.tar.gz` (`v1.6.6`):** https://audio-switch.vercel.app/download-linux
+- **Windows Download (`v1.6.7`, Self-Contained):** https://audio-switch.vercel.app/download
+- **Ubuntu / Debian `.deb` (`v1.6.7`, Self-Contained):** https://audio-switch.vercel.app/download-deb
+- **Linux Generic `.tar.gz` (`v1.6.7`):** https://audio-switch.vercel.app/download-linux
 - **Architecture Deep Dive:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - **Feature Requests & Bug Reports:** Need a new feature or caught a bug? Let me know at [deshanfernando67@gmail.com](mailto:deshanfernando67@gmail.com?subject=AuxHop%20Feature%20Request%20or%20Bug) or [open an issue](https://github.com/deshanFdo/bluetooth-AUX/issues).
 
@@ -40,7 +40,8 @@ If you need a new feature, headset/app quirk fix, or caught a bug anywhere in Au
 
 - **Email:** [deshanfernando67@gmail.com](mailto:deshanfernando67@gmail.com?subject=AuxHop%20Feedback%20%2F%20Bug%20Report)
 - **GitHub Issues:** https://github.com/deshanFdo/bluetooth-AUX/issues
-- *(Optional for device/battery bugs)* Run `.\AuxHop-1.6.6.exe --diag` (Windows) or `AuxHop --diag` (Linux) and paste the output in your email or issue.
+- *(Optional for device/battery bugs)* Run `.\AuxHop-1.6.7.exe --diag` (Windows) or `AuxHop --diag` (Linux) and paste the output in your email or issue.
+- **Note on Linux Support:** I work exclusively on Windows (`10/11`) and don't have a personal Linux machine to test every distro, PipeWire, or X11/Wayland environment directly — I built the dedicated `.deb` / `.tar.gz` Linux build specifically for Linux users, so if you catch any errors on Linux, please let me know!
 
 ---
 
@@ -60,7 +61,7 @@ If you need a new feature, headset/app quirk fix, or caught a bug anywhere in Au
 
 ```powershell
 dotnet publish src/AudioSwitch/AudioSwitch.csproj -c Release -r win-x64 -o dist
-.\dist\AuxHop-1.6.6.exe --diag
+.\dist\AuxHop-1.6.7.exe --diag
 ```
 
 ### Ubuntu / Debian Linux (`linux-x64`)
@@ -70,13 +71,13 @@ dotnet publish src/AudioSwitch.Linux/AudioSwitch.Linux.csproj -c Release -r linu
 python3 packaging/linux/build_packages.py
 
 # Install .deb or standalone tarball:
-sudo apt install ./dist-linux/auxhop_1.6.6_amd64.deb
+sudo apt install ./dist-linux/auxhop_1.6.7_amd64.deb
 ```
 
-### Artifact SHA-256 Checksums (`v1.6.6`)
+### Artifact SHA-256 Checksums (`v1.6.7`)
 
 ```text
-00BF4750BDC08BAA57000006B81691725F08910D122EC28B8C4CA6B5548D5479  AuxHop-1.6.6.exe (Windows v1.6.6, 54.1 MB)
-8F7AB7CA1B7FC7E7F31B598E09AD7C6A4D621C3A0EB0BBD46E69B7F86481ADB4  auxhop_1.6.6_amd64.deb (Linux v1.6.6, 36.3 MB)
-E741E9342F185AEF7F0C291BDE0BE69B14F9459BF5A632FA5EB4BF97353B2EDF  AuxHop-linux-x64.tar.gz (Linux v1.6.6, 36.3 MB)
+A3F8D402F3BB425A4F7574154DBC31448E39864EC2E4E1C2C5512DCA97BA8F47  AuxHop-1.6.7.exe (Windows v1.6.7, 54.1 MB)
+AA8E6E5FBF81F8093A55DA9B5A4654F66A28CCFDB47CA0C05658A7732A893CC8  auxhop_1.6.7_amd64.deb (Linux v1.6.7, 36.3 MB)
+09575A86ABCA2BC416B2405F4918C4E17513BFF21549AFEC807078354A16C063  AuxHop-linux-x64.tar.gz (Linux v1.6.7, 36.3 MB)
 ```
