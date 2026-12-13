@@ -10,6 +10,7 @@
 - **Ubuntu / Debian `.deb` (`v1.6.6`, Self-Contained):** https://audio-switch.vercel.app/download-deb
 - **Linux Generic `.tar.gz` (`v1.6.6`):** https://audio-switch.vercel.app/download-linux
 - **Architecture Deep Dive:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+- **Feature Requests & Bug Reports:** Need a new feature or caught a bug? Let me know at [deshanfernando67@gmail.com](mailto:deshanfernando67@gmail.com?subject=AuxHop%20Feature%20Request%20or%20Bug) or [open an issue](https://github.com/deshanFdo/bluetooth-AUX/issues).
 
 ---
 
@@ -30,6 +31,16 @@
   - Checks GitHub Releases automatically (every 6h) or manually from **Customize (`⚙`) → Check**, verifies `SHA-256` before updating in-place, and uninstalls cleanly anytime via Windows **Installed Apps**, `sudo apt purge auxhop`, or `--uninstall`.
 - **Connected-Only Bluetooth Battery Rings & System Stats**
   - Shows circular gauges strictly for actively connected Bluetooth headsets (`DEVPKEY_Device_IsConnected` + ContainerId matching on Windows; `org.bluez.Battery1` + UPower on Linux) alongside laptop battery, RAM, CPU, and clock.
+
+---
+
+## Feedback, Bugs & Feature Requests
+
+If you need a new feature, headset/app quirk fix, or caught a bug anywhere in AuxHop, let me know:
+
+- **Email:** [deshanfernando67@gmail.com](mailto:deshanfernando67@gmail.com?subject=AuxHop%20Feedback%20%2F%20Bug%20Report)
+- **GitHub Issues:** https://github.com/deshanFdo/bluetooth-AUX/issues
+- *(Optional for device/battery bugs)* Run `.\AuxHop-1.6.6.exe --diag` (Windows) or `AuxHop --diag` (Linux) and paste the output in your email or issue.
 
 ---
 
