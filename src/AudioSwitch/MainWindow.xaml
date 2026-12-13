@@ -1085,15 +1085,40 @@
                                                 <Grid>
                                                     <Grid.RowDefinitions>
                                                         <RowDefinition Height="Auto"/>
+                                                        <RowDefinition Height="Auto"/>
                                                         <RowDefinition Height="*"/>
                                                     </Grid.RowDefinitions>
-                                                    <TextBlock x:Name="MediaLyricsModeTag" Grid.Row="0" Visibility="Collapsed" Text="Unsynced lyrics · scroll" FontSize="8.5" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextMuted}" HorizontalAlignment="Center" Margin="0,0,0,4"/>
-                                                    <ScrollViewer x:Name="MediaLyricsScroll" Grid.Row="1" MaxHeight="118" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled" CanContentScroll="False">
+                                                    <Grid x:Name="MediaLyricsHeaderRow" Grid.Row="0" Margin="0,0,0,4">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock x:Name="MediaLyricsModeTag" Grid.Column="0" Visibility="Collapsed" Text="Unsynced lyrics · scroll" FontSize="8.5" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextMuted}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                        <Button x:Name="MediaLyricsToggleSearchBtn" Grid.Column="1" Visibility="Collapsed" Content="Search Web" Padding="6,1.5" FontSize="8.2" FontWeight="SemiBold" Style="{StaticResource GlassActionButtonStyle}" Click="MediaLyricsToggleSearchBtn_Click"/>
+                                                    </Grid>
+                                                    <Grid x:Name="MediaLyricsSearchBar" Grid.Row="1" Visibility="Collapsed" Margin="0,0,0,6">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <Border Grid.Column="0" CornerRadius="4" Background="{DynamicResource BrushElevated}" BorderBrush="{DynamicResource BrushControlBorder}" BorderThickness="1" Margin="0,0,5,0" Padding="6,2">
+                                                            <TextBox x:Name="MediaLyricsSearchBox"
+                                                                     Background="Transparent"
+                                                                     BorderThickness="0"
+                                                                     Foreground="{DynamicResource BrushTextPrimary}"
+                                                                     CaretBrush="{DynamicResource BrushTextPrimary}"
+                                                                     FontSize="10"
+                                                                     VerticalContentAlignment="Center"
+                                                                     ToolTip="Edit song / artist and press Enter to search web lyrics in-app"
+                                                                     KeyDown="MediaLyricsSearchBox_KeyDown"/>
+                                                        </Border>
+                                                        <Button x:Name="MediaLyricsSearchBtn" Grid.Column="1" Content="Search Web" Padding="8,3" FontSize="9.2" FontWeight="SemiBold" Style="{StaticResource GlassActionButtonStyle}" Click="MediaLyricsSearchBtn_Click"/>
+                                                    </Grid>
+                                                    <ScrollViewer x:Name="MediaLyricsScroll" Grid.Row="2" MaxHeight="118" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled" CanContentScroll="False">
                                                         <StackPanel x:Name="MediaLyricsLines"/>
                                                     </ScrollViewer>
-                                                    <StackPanel x:Name="MediaLyricsStatusBox" Grid.Row="1" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="4,12">
+                                                    <StackPanel x:Name="MediaLyricsStatusBox" Grid.Row="2" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="4,10">
                                                         <TextBlock x:Name="MediaLyricsMessage" Text="" FontSize="10.2" Foreground="{DynamicResource BrushTextMuted}" TextWrapping="Wrap" TextAlignment="Center"/>
-                                                        <Button x:Name="MediaLyricsSearchBtn" Visibility="Collapsed" Content="Search Web Lyrics ↗" Margin="0,8,0,0" Padding="10,4" FontSize="9.5" FontWeight="SemiBold" HorizontalAlignment="Center" Style="{StaticResource GlassActionButtonStyle}" Click="MediaLyricsSearchBtn_Click"/>
                                                     </StackPanel>
                                                 </Grid>
                                             </Border>

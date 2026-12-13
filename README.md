@@ -6,9 +6,9 @@
 > Don't. AuxHop docks an iOS-inspired Dynamic Island at the top edge of your screen so you can switch AUX, Bluetooth headsets, speakers, and microphones in a single click — without touching a cable.
 
 - **Live Website & Download:** https://audio-switch.vercel.app
-- **Windows Download (`v1.6.4`, Self-Contained):** https://audio-switch.vercel.app/download
-- **Ubuntu / Debian `.deb` (`v1.6.4`, Self-Contained):** https://audio-switch.vercel.app/download-deb
-- **Linux Generic `.tar.gz` (`v1.6.4`):** https://audio-switch.vercel.app/download-linux
+- **Windows Download (`v1.6.5`, Self-Contained):** https://audio-switch.vercel.app/download
+- **Ubuntu / Debian `.deb` (`v1.6.5`, Self-Contained):** https://audio-switch.vercel.app/download-deb
+- **Linux Generic `.tar.gz` (`v1.6.5`):** https://audio-switch.vercel.app/download-linux
 - **Architecture Deep Dive:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 
 ---
@@ -25,7 +25,7 @@
 - **Per-App Split Audio (`Apps` tab)** — Play songs through wired AUX while Discord calls stay on your Bluetooth headset and microphone simultaneously (`AudioPolicyConfig` across child PIDs on Windows; `sink-inputs` / `source-outputs` routing on Linux).
 - **Multi-Output Mirroring with Sync Delay (`0–350 ms`)** — Mirror primary playback simultaneously to AUX and Bluetooth via user-mode WASAPI loopback FIFO or PipeWire `module-loopback` (`170 ms` default delay compensation).
 - **Single-Player Media Switcher, Synced Lyrics & Hidden Tray**
-  - Switch cleanly between **Spotify** and **YouTube Music** with strict single-player exclusivity (never plays both together), Chromium watch-history auto-resume, auto-launch on Play, Windows **Hidden Icons `^`** / Linux `MPRIS2`, and **fast inline lyrics** (`Lyrics` button via parallel LRCLIB + `lyrics.ovh` with web search fallback).
+  - Switch cleanly between **Spotify** and **YouTube Music** with strict single-player exclusivity (never plays both together), Chromium watch-history auto-resume, auto-launch on Play, Windows **Hidden Icons `^`** / Linux `MPRIS2`, and **in-app synced & web lyrics** (`Lyrics` button via parallel LRCLIB, NetEase LRC, `lyrics.ovh` + Deezer suggest, and Genius web extraction with an inline search bar — never opening a browser).
 - **One-Click Self-Updater & Zero-Leftover Uninstall**
   - Checks GitHub Releases automatically (every 6h) or manually from **Customize (`⚙`) → Check**, verifies `SHA-256` before updating in-place, and uninstalls cleanly anytime via Windows **Installed Apps**, `sudo apt purge auxhop`, or `--uninstall`.
 - **Connected-Only Bluetooth Battery Rings & System Stats**
@@ -49,7 +49,7 @@
 
 ```powershell
 dotnet publish src/AudioSwitch/AudioSwitch.csproj -c Release -r win-x64 -o dist
-.\dist\AuxHop-1.6.4.exe --diag
+.\dist\AuxHop-1.6.5.exe --diag
 ```
 
 ### Ubuntu / Debian Linux (`linux-x64`)
@@ -59,13 +59,13 @@ dotnet publish src/AudioSwitch.Linux/AudioSwitch.Linux.csproj -c Release -r linu
 python3 packaging/linux/build_packages.py
 
 # Install .deb or standalone tarball:
-sudo apt install ./dist-linux/auxhop_1.6.4_amd64.deb
+sudo apt install ./dist-linux/auxhop_1.6.5_amd64.deb
 ```
 
-### Artifact SHA-256 Checksums (`v1.6.4`)
+### Artifact SHA-256 Checksums (`v1.6.5`)
 
 ```text
-57E6D0691DA840456C91CC32AF40156122186DD1809DD9EA5F4E0B327878A830  AuxHop-1.6.4.exe (Windows v1.6.4, 54.1 MB)
-90F8253E88FE3A5ACFEC1EC9BF91383E3A8D891855FE8A05D01803543820ED7B  auxhop_1.6.4_amd64.deb (Linux v1.6.4, 36.3 MB)
-6F9931B038D8055A3FB25D9B0D96E9A06840E9ACA566A0069D7D577A42F660A1  AuxHop-linux-x64.tar.gz (Linux v1.6.4, 36.3 MB)
+9B74251627C8BD86A2564C19C1041C19CFF1F0533555C6CD23F9EC4F133DD1A3  AuxHop-1.6.5.exe (Windows v1.6.5, 54.1 MB)
+E795593E8B5FEAB9A19D5226D412B429A4132798860D946B2C760C300F05A8B6  auxhop_1.6.5_amd64.deb (Linux v1.6.5, 36.3 MB)
+F25491B6542A3B89EB115F402CEA7F1A0AFBC1350E387E1A91D02B9AD6EBA8AF  AuxHop-linux-x64.tar.gz (Linux v1.6.5, 36.3 MB)
 ```
