@@ -417,12 +417,12 @@ internal sealed class MusicAppControllerService : IDisposable
                 HideToTray(kind);
                 return new MusicLaunchOutcome(
                     MusicLaunchStatus.OpenedWaiting,
-                    $"{slot.DisplayName} opened in hidden tray — pick a song to start.");
+                    $"{slot.DisplayName} opened in hidden tray: pick a song to start.");
             }
 
             return new MusicLaunchOutcome(
                 MusicLaunchStatus.OpenedWaiting,
-                $"{slot.DisplayName} opened — pick a song or sign in.");
+                $"{slot.DisplayName} opened: pick a song or sign in.");
         }
         catch (Exception ex)
         {

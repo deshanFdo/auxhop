@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build AuxHop-linux-x64.tar.gz and auxhop_1.6.7_amd64.deb on Windows/Linux."""
+"""Build AuxHop-linux-x64.tar.gz and auxhop_1.6.8_amd64.deb on Windows/Linux."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import tarfile
 import time
 from pathlib import Path
 
-VERSION = "1.6.7"
+VERSION = "1.6.8"
 PACKAGE_NAME = "auxhop"
 ARCH = "amd64"
 
@@ -152,7 +152,7 @@ def build_deb(binary_bytes: bytes, icon_bytes: bytes, mtime: int) -> None:
         f"Homepage: https://audio-switch.vercel.app\n"
         f"Depends: libfontconfig1, libx11-6, libice6, libsm6, pulseaudio-utils, libglib2.0-bin\n"
         f"Recommends: pipewire-pulse, bluez, wmctrl\n"
-        f"Description: AuxHop — Dynamic Island Audio Switcher & Split Router for Ubuntu/Debian\n"
+        f"Description: AuxHop: Dynamic Island Audio Switcher & Split Router for Ubuntu/Debian\n"
         f" Top-of-screen Dynamic Island for PipeWire/PulseAudio switching, per-app\n"
         f" split routing, Spotify & YouTube Music MPRIS control, and connected\n"
         f" Bluetooth headset battery rings.\n"
