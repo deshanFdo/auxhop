@@ -6,9 +6,9 @@
 > Don't. AuxHop docks an iOS-inspired Dynamic Island at the top edge of your screen so you can switch AUX, Bluetooth headsets, speakers, and microphones in a single click — without touching a cable.
 
 - **Live Website & Download:** https://audio-switch.vercel.app
-- **Windows Download (`v1.6.3`, Self-Contained):** https://audio-switch.vercel.app/download
-- **Ubuntu / Debian `.deb` (`v1.6.3`, Self-Contained):** https://audio-switch.vercel.app/download-deb
-- **Linux Generic `.tar.gz` (`v1.6.3`):** https://audio-switch.vercel.app/download-linux
+- **Windows Download (`v1.6.4`, Self-Contained):** https://audio-switch.vercel.app/download
+- **Ubuntu / Debian `.deb` (`v1.6.4`, Self-Contained):** https://audio-switch.vercel.app/download-deb
+- **Linux Generic `.tar.gz` (`v1.6.4`):** https://audio-switch.vercel.app/download-linux
 - **Architecture Deep Dive:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 
 ---
@@ -49,7 +49,7 @@
 
 ```powershell
 dotnet publish src/AudioSwitch/AudioSwitch.csproj -c Release -r win-x64 -o dist
-.\dist\AuxHop-1.6.3.exe --diag
+.\dist\AuxHop-1.6.4.exe --diag
 ```
 
 ### Ubuntu / Debian Linux (`linux-x64`)
@@ -59,13 +59,13 @@ dotnet publish src/AudioSwitch.Linux/AudioSwitch.Linux.csproj -c Release -r linu
 python3 packaging/linux/build_packages.py
 
 # Install .deb or standalone tarball:
-sudo apt install ./dist-linux/auxhop_1.6.3_amd64.deb
+sudo apt install ./dist-linux/auxhop_1.6.4_amd64.deb
 ```
 
-### Artifact SHA-256 Checksums (`v1.6.3`)
+### Artifact SHA-256 Checksums (`v1.6.4`)
 
 ```text
-99C892357A1039DE9AD05C897189AFFE0AE0F986C90B35F5303116D4E03CE3B0  AuxHop-1.6.3.exe (Windows v1.6.3, 53.6 MB)
-AE854ED3BA27405566E7A27D3C88719C7B7F7EE89C4CFACB8CA96DD16DECB86E  auxhop_1.6.3_amd64.deb (Linux v1.6.3, 36.3 MB)
-FBCE07AC32FC9615CC1AECAB0FEB0B8A9915FD9D3D1709DD2FA38FFAB98014A5  AuxHop-linux-x64.tar.gz (Linux v1.6.3, 36.3 MB)
+57E6D0691DA840456C91CC32AF40156122186DD1809DD9EA5F4E0B327878A830  AuxHop-1.6.4.exe (Windows v1.6.4, 54.1 MB)
+90F8253E88FE3A5ACFEC1EC9BF91383E3A8D891855FE8A05D01803543820ED7B  auxhop_1.6.4_amd64.deb (Linux v1.6.4, 36.3 MB)
+6F9931B038D8055A3FB25D9B0D96E9A06840E9ACA566A0069D7D577A42F660A1  AuxHop-linux-x64.tar.gz (Linux v1.6.4, 36.3 MB)
 ```

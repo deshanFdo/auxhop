@@ -246,12 +246,14 @@ public partial class MainWindow : Window
     private List<AudioEndpointInfo> _otherMicEndpoints = new();
     private string? _preferredOtherMicId;
 
+    private readonly bool _expandOnLaunch;
     // Smoothed meter values
     private double _smoothedOutLevel;
     private double _smoothedActiveMic;
 
-    public MainWindow()
+    public MainWindow(bool expandOnLaunch = false)
     {
+        _expandOnLaunch = expandOnLaunch;
         InitializeComponent();
         _router.AudioStateChanged += OnAudioStateChanged;
         _router.EndpointVolumeChanged += OnEndpointVolumeChanged;
@@ -320,6 +322,11 @@ public partial class MainWindow : Window
             _media.SetPreferredProvider(_settings.UseYouTubeMusicDefault);
             _musicApp?.SyncAllStates(_settings.HideSpotifyToTray);
             _ = MaybeCheckForUpdateAsync(startDelayMs: 4000);
+            if (_expandOnLaunch)
+            {
+                ExpandIslandFromWake();
+                ShowUpdatedConfirmationPill();
+            }
         };
 
         Deactivated += (_, _) =>

@@ -63,18 +63,22 @@ public partial class App : System.Windows.Application
             return;
         }
 
+        bool isUpdatedLaunch = e.Args.Any(a =>
+            a.Equals("--updated", StringComparison.OrdinalIgnoreCase)
+            || a.Equals("--expand", StringComparison.OrdinalIgnoreCase));
+
         string? cleanupOldPath = InstallerService.TryExtractCleanupOldPath(e.Args);
 
         if (e.Args.Contains("--apply-update", StringComparer.OrdinalIgnoreCase))
         {
             try
             {
-                await InstallerService.ApplyUpdateAsync(cleanupOldPath);
+                await InstallerService.ApplyUpdateAsync(cleanupOldPath, launchWithUpdatedBanner: true);
             }
             catch
             {
                 // Never leave the user without a running app if the swap failed.
-                try { InstallerService.LaunchInstalledApp(); } catch { }
+                try { InstallerService.LaunchInstalledApp("--updated"); } catch { }
             }
             Shutdown(0);
             return;
@@ -114,28 +118,44 @@ public partial class App : System.Windows.Application
         }
         bool hadInstalledEditionBeforeCleanup = InstallerService.HasAnyInstalledEdition();
         Version? preCleanupInstalledVer = hadInstalledEditionBeforeCleanup ? InstallerService.GetInstalledVersion() : null;
-        _instanceMutex = new Mutex(true, MutexName, out bool createdNew);
+        bool createdNew = TryAcquireInstanceMutex(out _instanceMutex);
+        if (!createdNew && (isUpdatedLaunch || !string.IsNullOrWhiteSpace(cleanupOldPath)))
+        {
+            for (int attempt = 0; attempt < 15 && !createdNew; attempt++)
+            {
+                await Task.Delay(100);
+                createdNew = TryAcquireInstanceMutex(out _instanceMutex);
+            }
+        }
+
         if (!createdNew)
         {
             var (otherMaxVer, otherPaths) = InstallerService.GetOtherRunningInstances();
-            if (!InstallerService.IsRunningFromInstallDir()
+            if ((!InstallerService.IsRunningFromInstallDir() || isUpdatedLaunch)
                 && otherMaxVer != null
-                && otherMaxVer < currentVersion)
+                && (otherMaxVer < currentVersion || (isUpdatedLaunch && otherMaxVer <= currentVersion)))
             {
                 // A newer AuxHop version was downloaded/launched while an older version is still running:
                 // stop the older process, delete its binary, and take over cleanly.
-                _instanceMutex.Dispose();
                 await InstallerService.StopOlderInstancesAsync();
                 foreach (string oldPath in otherPaths)
                 {
                     InstallerService.CleanupSupersededBinaries(currentVersion, oldPath);
                 }
 
-                _instanceMutex = new Mutex(true, MutexName, out createdNew);
+                createdNew = TryAcquireInstanceMutex(out _instanceMutex);
                 if (!createdNew)
                 {
-                    Shutdown(0);
-                    return;
+                    for (int attempt = 0; attempt < 10 && !createdNew; attempt++)
+                    {
+                        await Task.Delay(100);
+                        createdNew = TryAcquireInstanceMutex(out _instanceMutex);
+                    }
+                    if (!createdNew)
+                    {
+                        Shutdown(0);
+                        return;
+                    }
                 }
             }
             else
@@ -169,17 +189,16 @@ public partial class App : System.Windows.Application
             Version? installedVer = preCleanupInstalledVer ?? InstallerService.GetInstalledVersion();
             if (installedVer != null && installedVer < currentVersion)
             {
-                _instanceMutex.Dispose();
-                _instanceMutex = null;
+                ReleaseInstanceMutexForHandoff();
                 try
                 {
-                    await InstallerService.ApplyUpdateAsync(Environment.ProcessPath);
+                    await InstallerService.ApplyUpdateAsync(Environment.ProcessPath, launchWithUpdatedBanner: true);
                     Shutdown(0);
                     return;
                 }
                 catch
                 {
-                    _instanceMutex = new Mutex(true, MutexName, out _);
+                    TryAcquireInstanceMutex(out _instanceMutex);
                 }
             }
         }
@@ -199,11 +218,39 @@ public partial class App : System.Windows.Application
         var initialSettings = IslandSettings.Load();
         ThemeManager.Apply(Resources, initialSettings.Theme, initialSettings.Accent);
 
-        var window = new MainWindow();
+        var window = new MainWindow(expandOnLaunch: isUpdatedLaunch);
         MainWindow = window;
         window.Show();
 
         StartWakeListener(window);
+    }
+
+    internal void ReleaseInstanceMutexForHandoff()
+    {
+        try { _instanceMutex?.ReleaseMutex(); } catch { }
+        _instanceMutex?.Dispose();
+        _instanceMutex = null;
+    }
+
+    private static bool TryAcquireInstanceMutex(out Mutex? mutex)
+    {
+        var m = new Mutex(false, MutexName);
+        try
+        {
+            if (m.WaitOne(0, false))
+            {
+                mutex = m;
+                return true;
+            }
+        }
+        catch (AbandonedMutexException)
+        {
+            mutex = m;
+            return true;
+        }
+        m.Dispose();
+        mutex = null;
+        return false;
     }
 
     private void StartWakeListener(MainWindow window)

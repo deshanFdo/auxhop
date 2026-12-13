@@ -18,7 +18,7 @@ internal sealed record InstallOptions(
 internal static class InstallerService
 {
     public const string AppDisplayName = "AuxHop";
-    public const string AppVersion = "1.6.3";
+    public const string AppVersion = "1.6.4";
     public const string PublisherName = "AuxHop Labs";
     public const string RepoUrl = "https://github.com/deshanFdo/bluetooth-AUX";
 
@@ -486,12 +486,13 @@ internal static class InstallerService
         catch { }
     }
 
-    public static void LaunchInstalledApp()
+    public static void LaunchInstalledApp(string? arguments = null)
     {
         if (!File.Exists(DefaultExePath)) return;
         Process.Start(new ProcessStartInfo
         {
             FileName = DefaultExePath,
+            Arguments = arguments ?? string.Empty,
             WorkingDirectory = DefaultInstallDir,
             UseShellExecute = true
         });
@@ -502,7 +503,7 @@ internal static class InstallerService
     /// settings, replaces the installed binary with the (already SHA-256 verified) running exe, removes superseded
     /// older binaries, then relaunches.
     /// </summary>
-    public static async Task ApplyUpdateAsync(string? previousExePath = null)
+    public static async Task ApplyUpdateAsync(string? previousExePath = null, bool launchWithUpdatedBanner = true)
     {
         bool startMenu = File.Exists(StartMenuShortcutPath)
                       || File.Exists(WaveDockStartMenuShortcutPath)
@@ -529,7 +530,7 @@ internal static class InstallerService
         await InstallAsync(new InstallOptions(startMenu, desktop, startup, LaunchAfterInstall: true));
         Version curVer = Version.TryParse(AppVersion, out var parsed) ? parsed : new Version(0, 0, 0);
         CleanupSupersededBinaries(curVer, previousExePath);
-        LaunchInstalledApp();
+        LaunchInstalledApp(launchWithUpdatedBanner ? "--updated" : null);
         ScheduleStagedUpdateCleanup();
     }
 
@@ -697,6 +698,17 @@ internal static class InstallerService
         return TryParseInstallerFileVersion(Path.GetFileName(exePath), out var fromName) ? fromName : null;
     }
 
+    internal static bool IsKnownAuxHopProcessName(string? processName)
+    {
+        if (string.IsNullOrWhiteSpace(processName)) return false;
+        return processName.Equals("AuxHop", StringComparison.OrdinalIgnoreCase)
+            || processName.StartsWith("AuxHop-", StringComparison.OrdinalIgnoreCase)
+            || processName.Equals("WaveDock", StringComparison.OrdinalIgnoreCase)
+            || processName.StartsWith("WaveDock-", StringComparison.OrdinalIgnoreCase)
+            || processName.Equals("AudioSwitch", StringComparison.OrdinalIgnoreCase)
+            || processName.StartsWith("AudioSwitch-", StringComparison.OrdinalIgnoreCase);
+    }
+
     internal static (Version? MaxVersion, List<string> ExePaths) GetOtherRunningInstances()
     {
         int myPid = Environment.ProcessId;
@@ -710,9 +722,7 @@ internal static class InstallerService
             {
                 if (proc.Id == myPid) continue;
 
-                bool isKnownInstance = proc.ProcessName.Equals("AuxHop", StringComparison.OrdinalIgnoreCase)
-                                || proc.ProcessName.Equals("WaveDock", StringComparison.OrdinalIgnoreCase)
-                                || proc.ProcessName.Equals("AudioSwitch", StringComparison.OrdinalIgnoreCase);
+                bool isKnownInstance = IsKnownAuxHopProcessName(proc.ProcessName);
 
                 string? path = null;
                 try { path = proc.MainModule?.FileName; } catch { }
@@ -724,14 +734,20 @@ internal static class InstallerService
 
                 if (!isKnownInstance) continue;
 
+                Version? ver = null;
                 if (!string.IsNullOrWhiteSpace(path))
                 {
                     paths.Add(path);
-                    var ver = GetExecutableVersion(path);
-                    if (ver != null && (maxVer == null || ver > maxVer))
-                    {
-                        maxVer = ver;
-                    }
+                    ver = GetExecutableVersion(path);
+                }
+                else if (TryParseInstallerFileVersion(proc.ProcessName + ".exe", out var parsedFromProc))
+                {
+                    ver = parsedFromProc;
+                }
+
+                if (ver != null && (maxVer == null || ver > maxVer))
+                {
+                    maxVer = ver;
                 }
             }
             catch { }
@@ -979,9 +995,7 @@ internal static class InstallerService
             bool isAudioSwitch = false;
             try
             {
-                if (proc.ProcessName.Equals("AuxHop", StringComparison.OrdinalIgnoreCase)
-                    || proc.ProcessName.Equals("WaveDock", StringComparison.OrdinalIgnoreCase)
-                    || proc.ProcessName.Equals("AudioSwitch", StringComparison.OrdinalIgnoreCase))
+                if (IsKnownAuxHopProcessName(proc.ProcessName))
                 {
                     isAudioSwitch = true;
                 }
