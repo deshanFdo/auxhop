@@ -17,6 +17,22 @@ internal enum MusicAppKind
     YouTubeMusic = 1
 }
 
+internal enum MusicLaunchStatus
+{
+    Playing = 0,
+    OpenedWaiting = 1,
+    NotInstalled = 2,
+    Failed = 3
+}
+
+internal sealed record MusicLaunchOutcome(
+    MusicLaunchStatus Status,
+    string StatusMessage,
+    string? PromptTitle = null,
+    string? PromptBody = null,
+    string? ActionLabel = null,
+    string? ActionUrl = null);
+
 /// <summary>
 /// Unified event-driven controller that launches Spotify or YouTube Music on demand,
 /// triggers SMTC / media-key playback, and tucks app windows off the taskbar into
@@ -261,7 +277,7 @@ internal sealed class MusicAppControllerService : IDisposable
         return false;
     }
 
-    public async Task<(bool StartedOrPlaying, string StatusMessage)> LaunchAndPlayAsync(
+    public async Task<MusicLaunchOutcome> LaunchAndPlayAsync(
         MusicAppKind kind,
         MediaPlayerService media,
         bool hideToTray,
@@ -271,7 +287,7 @@ internal sealed class MusicAppControllerService : IDisposable
     {
         if (_launchInFlight)
         {
-            return (false, $"{_slots[kind].DisplayName} is starting...");
+            return new MusicLaunchOutcome(MusicLaunchStatus.OpenedWaiting, $"{_slots[kind].DisplayName} is starting...");
         }
 
         _launchInFlight = true;
@@ -287,7 +303,7 @@ internal sealed class MusicAppControllerService : IDisposable
                     slot.UserRequestedVisible = false;
                     HideToTray(kind);
                 }
-                return (true, $"Playing {slot.DisplayName}.");
+                return new MusicLaunchOutcome(MusicLaunchStatus.Playing, $"Playing {slot.DisplayName}.");
             }
 
             string? resolvedHistoryUrl = null;
@@ -324,9 +340,10 @@ internal sealed class MusicAppControllerService : IDisposable
             {
                 slot.UserRequestedVisible = false;
                 progressStatus?.Invoke($"Starting {slot.DisplayName}...");
-                if (!StartAppProcess(kind, resolvedHistoryUrl))
+                var startOutcome = StartAppProcess(kind, resolvedHistoryUrl);
+                if (startOutcome.Status != MusicLaunchStatus.OpenedWaiting)
                 {
-                    return (false, $"{slot.DisplayName} launcher not found on this PC.");
+                    return startOutcome;
                 }
             }
 
@@ -368,7 +385,9 @@ internal sealed class MusicAppControllerService : IDisposable
                         await Task.Delay(250);
                         HideToTray(kind);
                     }
-                    return (true, hideToTray ? $"Playing {slot.DisplayName} (hidden tray)." : $"Playing {slot.DisplayName}.");
+                    return new MusicLaunchOutcome(
+                        MusicLaunchStatus.Playing,
+                        hideToTray ? $"Playing {slot.DisplayName} (hidden tray)." : $"Playing {slot.DisplayName}.");
                 }
 
                 bool readyToNudge = (windows.Count > 0 && sw.ElapsedMilliseconds - firstWindowMs >= 1400)
@@ -385,14 +404,35 @@ internal sealed class MusicAppControllerService : IDisposable
                 }
             }
 
-            if (hideToTray && IsAppRunning(kind))
+            if (!IsAppRunning(kind))
+            {
+                return BuildMissingOrFailedOutcome(
+                    kind,
+                    kind == MusicAppKind.Spotify ? !IsSpotifyInstalled() : !IsYouTubeMusicAvailable());
+            }
+
+            if (hideToTray)
             {
                 slot.UserRequestedVisible = false;
                 HideToTray(kind);
-                return (false, $"{slot.DisplayName} opened in hidden tray — pick a song to start.");
+                return new MusicLaunchOutcome(
+                    MusicLaunchStatus.OpenedWaiting,
+                    $"{slot.DisplayName} opened in hidden tray — pick a song to start.");
             }
 
-            return (false, $"{slot.DisplayName} opened — pick a song or click Play once loaded.");
+            return new MusicLaunchOutcome(
+                MusicLaunchStatus.OpenedWaiting,
+                $"{slot.DisplayName} opened — pick a song or sign in.");
+        }
+        catch (Exception ex)
+        {
+            return new MusicLaunchOutcome(
+                MusicLaunchStatus.Failed,
+                $"Couldn't start {slot.DisplayName}: {ex.Message}",
+                PromptTitle: $"Couldn't start {slot.DisplayName}",
+                PromptBody: $"Error starting {slot.DisplayName}. Make sure it is installed and signed into your own account.",
+                ActionLabel: kind == MusicAppKind.Spotify ? "Download Spotify" : "Open YT Music",
+                ActionUrl: kind == MusicAppKind.Spotify ? SpotifyDownloadUrl : YtMusicHomeUrl);
         }
         finally
         {
@@ -414,7 +454,7 @@ internal sealed class MusicAppControllerService : IDisposable
         EnsureTrayIconVisible(slot);
     }
 
-    public void RestoreWindow(MusicAppKind kind)
+    public MusicLaunchOutcome RestoreWindow(MusicAppKind kind)
     {
         var slot = _slots[kind];
         slot.UserRequestedVisible = true;
@@ -422,8 +462,7 @@ internal sealed class MusicAppControllerService : IDisposable
 
         if (windows.Count == 0 && !IsAppRunning(kind))
         {
-            StartAppProcess(kind);
-            return;
+            return StartAppProcess(kind);
         }
 
         foreach (var hwnd in windows)
@@ -435,25 +474,24 @@ internal sealed class MusicAppControllerService : IDisposable
         }
 
         EnsureTrayIconVisible(slot);
+        return new MusicLaunchOutcome(MusicLaunchStatus.OpenedWaiting, $"Showing {slot.DisplayName}.");
     }
 
-    public void ToggleWindowVisibility(MusicAppKind kind)
+    public MusicLaunchOutcome ToggleWindowVisibility(MusicAppKind kind)
     {
         if (!IsAppRunning(kind))
         {
             _slots[kind].UserRequestedVisible = true;
-            StartAppProcess(kind);
-            return;
+            return StartAppProcess(kind);
         }
 
         if (IsAnyWindowVisible(kind))
         {
             HideToTray(kind);
+            return new MusicLaunchOutcome(MusicLaunchStatus.OpenedWaiting, $"Hid {_slots[kind].DisplayName} to tray.");
         }
-        else
-        {
-            RestoreWindow(kind);
-        }
+
+        return RestoreWindow(kind);
     }
 
     public void SyncAllStates(bool hideToTray)
@@ -550,20 +588,141 @@ internal sealed class MusicAppControllerService : IDisposable
         }
     }
 
-    private static bool StartAppProcess(MusicAppKind kind, string? ytWatchUrl = null)
+    internal const string SpotifyDownloadUrl = "https://www.spotify.com/download/windows/";
+    internal const string YtMusicHomeUrl = "https://music.youtube.com";
+
+    internal static bool IsSpotifyInstalled()
+    {
+        string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+
+        if (File.Exists(Path.Combine(localAppData, "Microsoft", "WindowsApps", "Spotify.exe"))
+            || File.Exists(Path.Combine(appData, "Spotify", "Spotify.exe"))
+            || File.Exists(Path.Combine(localAppData, "Spotify", "Spotify.exe")))
+        {
+            return true;
+        }
+
+        try
+        {
+            using var packagesKey = Registry.CurrentUser.OpenSubKey(
+                @"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages");
+            if (packagesKey != null)
+            {
+                foreach (string name in packagesKey.GetSubKeyNames())
+                {
+                    if (name.StartsWith("SpotifyAB.SpotifyMusic", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+        catch { }
+
+        try
+        {
+            using var uninstallKey = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\Spotify");
+            if (uninstallKey != null) return true;
+        }
+        catch { }
+
+        try
+        {
+            using var protoKey = Registry.CurrentUser.OpenSubKey(@"Software\Classes\spotify\shell\open\command");
+            if (protoKey?.GetValue(null) is string cmd && !string.IsNullOrWhiteSpace(cmd))
+            {
+                return true;
+            }
+        }
+        catch { }
+
+        return false;
+    }
+
+    internal static bool IsYouTubeMusicAvailable()
+    {
+        string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        string progFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        string progFilesX86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+
+        string[] checkPaths =
+        [
+            Path.Combine(localAppData, "Programs", "YouTube Music", "YouTube Music.exe"),
+            Path.Combine(localAppData, "Programs", "youtube-music", "YouTube Music.exe"),
+            Path.Combine(localAppData, "Programs", "pear-desktop", "Pear Desktop.exe"),
+            Path.Combine(appData, "YouTube Music Desktop App", "YouTube Music Desktop App.exe"),
+            Path.Combine(progFiles, "BraveSoftware", "Brave-Browser", "Application", "brave.exe"),
+            Path.Combine(localAppData, "BraveSoftware", "Brave-Browser", "Application", "brave.exe"),
+            Path.Combine(progFiles, "Google", "Chrome", "Application", "chrome.exe"),
+            Path.Combine(progFilesX86, "Google", "Chrome", "Application", "chrome.exe"),
+            Path.Combine(progFilesX86, "Microsoft", "Edge", "Application", "msedge.exe"),
+            Path.Combine(progFiles, "Microsoft", "Edge", "Application", "msedge.exe"),
+        ];
+
+        if (checkPaths.Any(File.Exists)) return true;
+        return !string.IsNullOrWhiteSpace(ReadDefaultHttpsProgId());
+    }
+
+    internal static MusicLaunchOutcome BuildMissingOrFailedOutcome(MusicAppKind kind, bool notInstalled)
+    {
+        if (kind == MusicAppKind.Spotify)
+        {
+            return notInstalled
+                ? new MusicLaunchOutcome(
+                    MusicLaunchStatus.NotInstalled,
+                    "Spotify is not installed on this PC.",
+                    PromptTitle: "Spotify isn't installed",
+                    PromptBody: "You need Spotify installed to play or control tracks here. Download it free and sign into your own Spotify account.",
+                    ActionLabel: "Download Spotify",
+                    ActionUrl: SpotifyDownloadUrl)
+                : new MusicLaunchOutcome(
+                    MusicLaunchStatus.Failed,
+                    "Couldn't launch Spotify.",
+                    PromptTitle: "Couldn't open Spotify",
+                    PromptBody: "Spotify did not respond when launched. Try opening it once manually or reinstalling Spotify.",
+                    ActionLabel: "Get Spotify",
+                    ActionUrl: SpotifyDownloadUrl);
+        }
+
+        return notInstalled
+            ? new MusicLaunchOutcome(
+                MusicLaunchStatus.NotInstalled,
+                "YouTube Music app or supported browser not found.",
+                PromptTitle: "YouTube Music unavailable",
+                PromptBody: "Install a supported browser (Chrome, Edge, Brave) or YouTube Music desktop app and sign in to your own account.",
+                ActionLabel: "Open YT Music",
+                ActionUrl: YtMusicHomeUrl)
+            : new MusicLaunchOutcome(
+                MusicLaunchStatus.Failed,
+                "Couldn't launch YouTube Music.",
+                PromptTitle: "Couldn't open YouTube Music",
+                PromptBody: "YouTube Music couldn't start automatically. Open it in your browser and sign into your own account.",
+                ActionLabel: "Open YT Music",
+                ActionUrl: YtMusicHomeUrl);
+    }
+
+    private static MusicLaunchOutcome StartAppProcess(MusicAppKind kind, string? ytWatchUrl = null)
     {
         return kind == MusicAppKind.Spotify ? StartSpotify() : StartYouTubeMusic(ytWatchUrl);
     }
 
-    private static bool StartSpotify()
+    private static MusicLaunchOutcome StartSpotify()
     {
+        if (!IsSpotifyInstalled())
+        {
+            return BuildMissingOrFailedOutcome(MusicAppKind.Spotify, notInstalled: true);
+        }
+
         string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
 
         string[] exeCandidates =
         [
             Path.Combine(localAppData, "Microsoft", "WindowsApps", "Spotify.exe"),
-            Path.Combine(appData, "Spotify", "Spotify.exe")
+            Path.Combine(appData, "Spotify", "Spotify.exe"),
+            Path.Combine(localAppData, "Spotify", "Spotify.exe")
         ];
 
         foreach (string exe in exeCandidates)
@@ -577,7 +736,7 @@ internal sealed class MusicAppControllerService : IDisposable
                         UseShellExecute = true,
                         WindowStyle = ProcessWindowStyle.Minimized
                     });
-                    return true;
+                    return new MusicLaunchOutcome(MusicLaunchStatus.OpenedWaiting, "Starting Spotify...");
                 }
                 catch { }
             }
@@ -592,26 +751,31 @@ internal sealed class MusicAppControllerService : IDisposable
             {
                 UseShellExecute = true
             });
-            return true;
+            return new MusicLaunchOutcome(MusicLaunchStatus.OpenedWaiting, "Starting Spotify...");
         }
         catch { }
 
         try
         {
             Process.Start(new ProcessStartInfo("spotify:") { UseShellExecute = true });
-            return true;
+            return new MusicLaunchOutcome(MusicLaunchStatus.OpenedWaiting, "Starting Spotify...");
         }
         catch
         {
-            return false;
+            return BuildMissingOrFailedOutcome(MusicAppKind.Spotify, notInstalled: false);
         }
     }
 
-    private static bool StartYouTubeMusic(string? ytWatchUrl = null)
+    private static MusicLaunchOutcome StartYouTubeMusic(string? ytWatchUrl = null)
     {
+        if (!IsYouTubeMusicAvailable())
+        {
+            return BuildMissingOrFailedOutcome(MusicAppKind.YouTubeMusic, notInstalled: true);
+        }
+
         string targetUrl = SanitizeYtMusicWatchUrl(ytWatchUrl)
                            ?? ReadLatestYtMusicHistoryUrl()
-                           ?? "https://music.youtube.com";
+                           ?? YtMusicHomeUrl;
         string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
         string progFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
@@ -638,7 +802,7 @@ internal sealed class MusicAppControllerService : IDisposable
                         UseShellExecute = true,
                         WindowStyle = ProcessWindowStyle.Minimized
                     });
-                    return true;
+                    return new MusicLaunchOutcome(MusicLaunchStatus.OpenedWaiting, "Starting YouTube Music...");
                 }
                 catch { }
             }
@@ -659,7 +823,7 @@ internal sealed class MusicAppControllerService : IDisposable
                 if (!string.IsNullOrWhiteSpace(lnk))
                 {
                     Process.Start(new ProcessStartInfo(lnk) { UseShellExecute = true });
-                    return true;
+                    return new MusicLaunchOutcome(MusicLaunchStatus.OpenedWaiting, "Starting YouTube Music...");
                 }
             }
             catch { }
@@ -702,7 +866,7 @@ internal sealed class MusicAppControllerService : IDisposable
                 psi.ArgumentList.Add("--autoplay-policy=no-user-gesture-required");
                 psi.ArgumentList.Add("--force-renderer-accessibility");
                 Process.Start(psi);
-                return true;
+                return new MusicLaunchOutcome(MusicLaunchStatus.OpenedWaiting, "Starting YouTube Music...");
             }
             catch { }
         }
@@ -711,11 +875,11 @@ internal sealed class MusicAppControllerService : IDisposable
         try
         {
             Process.Start(new ProcessStartInfo(targetUrl) { UseShellExecute = true });
-            return true;
+            return new MusicLaunchOutcome(MusicLaunchStatus.OpenedWaiting, "Opening YouTube Music in browser...");
         }
         catch
         {
-            return false;
+            return BuildMissingOrFailedOutcome(MusicAppKind.YouTubeMusic, notInstalled: false);
         }
     }
 

@@ -56,8 +56,16 @@ internal sealed class LyricsService : IDisposable
         new(@"<[^>]+>", RegexOptions.Compiled);
 
     private static readonly Regex TranslationNoiseRegex =
-        new(@"\b(traducci[oó]n|traduction|tradu[çc][aã]o|[uü]bersetzung|romanized|t[uü]rk[çc]e\s+[çc]eviri|translations?)\b",
+        new(@"\b(traducci[oó]n|traduction|tradu[çc][aã]o|[uü]bersetzung|romanized|t[uü]rk[çc]e\s+[çc]eviri|translations?|hindi(\s+version)?|tamil(\s+version)?|telugu(\s+version)?|malayalam(\s+version)?|bollywood|english\s+version|spanish\s+version|karaoke|cover|mashup|slowed|reverb|lofi)\b",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex HindiHintRegex =
+        new(@"\b(hindi|bollywood|thank\s*god|devanagari)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly HashSet<string> GenericChannelWords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "official", "music", "records", "entertainment", "channel", "audio", "lyrics", "lyricsvideo", "7clouds", "lofi", "sounds"
+    };
 
     private readonly HttpClient _http;
     private readonly Dictionary<string, LyricsResult> _cache = new(StringComparer.OrdinalIgnoreCase);
@@ -197,20 +205,20 @@ internal sealed class LyricsService : IDisposable
         {
             tasks.Add(RunExactCandidateAsync(cleanTitle, cleanArtist, duration, raceCts, ct));
             tasks.Add(RunSearchCandidateAsync(cleanTitle, cleanArtist, duration, weightOffset: 0.0, ct));
-            tasks.Add(RunLyricsOvhDirectAsync(cleanTitle, cleanArtist, ct));
+            tasks.Add(RunLyricsOvhDirectAsync(cleanTitle, cleanArtist, broadQuery, ct));
         }
 
         // Broad LRCLIB search (for custom queries, allow flexible matching).
-        tasks.Add(RunBroadSearchCandidateAsync(cleanTitle, broadQuery, duration, weightOffset: 3.0, enforceTitleMatch: !isCustom, ct));
+        tasks.Add(RunBroadSearchCandidateAsync(cleanTitle, cleanArtist, broadQuery, duration, weightOffset: 3.0, enforceTitleMatch: !isCustom, ct));
         if (!isCustom && !string.IsNullOrWhiteSpace(cleanArtist) && !string.Equals(broadQuery, cleanTitle, StringComparison.OrdinalIgnoreCase))
         {
             // Fallback for YouTube/browser sessions where Artist is actually the uploader channel name.
-            tasks.Add(RunBroadSearchCandidateAsync(cleanTitle, cleanTitle, duration, weightOffset: 9.0, enforceTitleMatch: true, ct));
+            tasks.Add(RunBroadSearchCandidateAsync(cleanTitle, cleanArtist, cleanTitle, duration, weightOffset: 9.0, enforceTitleMatch: true, ct));
         }
 
         // Deep web & multi-provider sources: NetEase (synced LRC), lyrics.ovh suggest (Deezer resolver), and Genius web scrape.
         tasks.Add(RunNetEaseCandidateAsync(cleanTitle, cleanArtist, broadQuery, duration, enforceTitleMatch: !isCustom, ct));
-        tasks.Add(RunLyricsOvhSuggestAsync(cleanTitle, broadQuery, enforceTitleMatch: !isCustom, ct));
+        tasks.Add(RunLyricsOvhSuggestAsync(cleanTitle, cleanArtist, broadQuery, enforceTitleMatch: !isCustom, ct));
         tasks.Add(RunGeniusCandidateAsync(cleanTitle, cleanArtist, broadQuery, enforceTitleMatch: !isCustom, ct));
 
         ScoredCandidate? best = null;
@@ -316,11 +324,12 @@ internal sealed class LyricsService : IDisposable
     {
         string url = "https://lrclib.net/api/search?track_name=" + Uri.EscapeDataString(title)
                      + "&artist_name=" + Uri.EscapeDataString(artist);
-        return await QueryLrcLibSearchListAsync(url, title, duration, weightOffset, enforceTitleMatch: false, ct).ConfigureAwait(false);
+        return await QueryLrcLibSearchListAsync(url, title, artist, title, duration, weightOffset, enforceTitleMatch: false, ct).ConfigureAwait(false);
     }
 
     private async Task<ScoredCandidate?> RunBroadSearchCandidateAsync(
         string expectedTitle,
+        string expectedArtist,
         string freeQuery,
         TimeSpan duration,
         double weightOffset,
@@ -328,12 +337,14 @@ internal sealed class LyricsService : IDisposable
         CancellationToken ct)
     {
         string url = "https://lrclib.net/api/search?q=" + Uri.EscapeDataString(freeQuery);
-        return await QueryLrcLibSearchListAsync(url, expectedTitle, duration, weightOffset, enforceTitleMatch, ct).ConfigureAwait(false);
+        return await QueryLrcLibSearchListAsync(url, expectedTitle, expectedArtist, freeQuery, duration, weightOffset, enforceTitleMatch, ct).ConfigureAwait(false);
     }
 
     private async Task<ScoredCandidate?> QueryLrcLibSearchListAsync(
         string url,
         string expectedTitle,
+        string expectedArtist,
+        string rawQueryContext,
         TimeSpan duration,
         double weightOffset,
         bool enforceTitleMatch,
@@ -363,6 +374,7 @@ internal sealed class LyricsService : IDisposable
                 ? an.GetString() ?? string.Empty
                 : string.Empty;
             if (!CandidateMatches(expectedTitle, candidateName, candidateArtist, enforceTitleMatch)) continue;
+            if (IsUnwantedLanguageOrVariant(rawQueryContext, candidateName, candidateArtist)) continue;
 
             double diffPenalty = 0;
             if (duration > TimeSpan.Zero && el.TryGetProperty("duration", out var d) && d.ValueKind == JsonValueKind.Number)
@@ -373,8 +385,10 @@ internal sealed class LyricsService : IDisposable
 
             var parsed = ParseEntry(el, "LRCLIB");
             if (parsed == null || !parsed.Found) continue;
+            if (!IsAcceptableResultLanguage(rawQueryContext, expectedArtist, candidateArtist, parsed.Lines, out double scriptAdjustment)) continue;
 
-            double score = weightOffset + diffPenalty + (parsed.Synced ? 0.0 : 8.0);
+            double artistAdjustment = ComputeArtistScoreAdjustment(expectedArtist, candidateArtist);
+            double score = weightOffset + diffPenalty + artistAdjustment + scriptAdjustment + (parsed.Synced ? 0.0 : 8.0);
             if (best == null || score < best.Score)
             {
                 best = new ScoredCandidate(parsed, score, IsExactSyncedFastPath: false);
@@ -384,14 +398,17 @@ internal sealed class LyricsService : IDisposable
         return best;
     }
 
-    private async Task<ScoredCandidate?> RunLyricsOvhDirectAsync(string title, string artist, CancellationToken ct)
+    private async Task<ScoredCandidate?> RunLyricsOvhDirectAsync(string title, string artist, string rawQueryContext, CancellationToken ct)
     {
         var result = await FetchLyricsOvhTrackAsync(title, artist, ct).ConfigureAwait(false);
-        return result == null ? null : new ScoredCandidate(result, Score: 20.0, IsExactSyncedFastPath: false);
+        if (result == null) return null;
+        if (!IsAcceptableResultLanguage(rawQueryContext, artist, artist, result.Lines, out double scriptAdj)) return null;
+        return new ScoredCandidate(result, Score: 20.0 + scriptAdj, IsExactSyncedFastPath: false);
     }
 
     private async Task<ScoredCandidate?> RunLyricsOvhSuggestAsync(
         string expectedTitle,
+        string expectedArtist,
         string freeQuery,
         bool enforceTitleMatch,
         CancellationToken ct)
@@ -421,11 +438,13 @@ internal sealed class LyricsService : IDisposable
 
             if (string.IsNullOrWhiteSpace(hitTitle) || string.IsNullOrWhiteSpace(hitArtist)) continue;
             if (!CandidateMatches(expectedTitle, hitTitle, hitArtist, enforceTitleMatch)) continue;
+            if (IsUnwantedLanguageOrVariant(freeQuery, hitTitle, hitArtist)) continue;
 
             var fetched = await FetchLyricsOvhTrackAsync(hitTitle, hitArtist, ct).ConfigureAwait(false);
-            if (fetched != null)
+            if (fetched != null && IsAcceptableResultLanguage(freeQuery, expectedArtist, hitArtist, fetched.Lines, out double scriptAdj))
             {
-                return new ScoredCandidate(fetched, Score: 21.0 + attempts, IsExactSyncedFastPath: false);
+                double artistAdj = ComputeArtistScoreAdjustment(expectedArtist, hitArtist);
+                return new ScoredCandidate(fetched, Score: 21.0 + attempts + artistAdj + scriptAdj, IsExactSyncedFastPath: false);
             }
 
             if (++attempts >= 2) break;
@@ -494,6 +513,7 @@ internal sealed class LyricsService : IDisposable
                     .Select(a => a.TryGetProperty("name", out var an) && an.ValueKind == JsonValueKind.String ? an.GetString() ?? string.Empty : string.Empty));
             }
             if (!CandidateMatches(expectedTitle, songName, firstArtist, enforceTitleMatch)) continue;
+            if (IsUnwantedLanguageOrVariant(query, songName, firstArtist)) continue;
 
             // Skip instrumental/karaoke stubs when non-karaoke exists
             if (songName.Contains("karaoke", StringComparison.OrdinalIgnoreCase)
@@ -525,6 +545,7 @@ internal sealed class LyricsService : IDisposable
             var parsedLines = ParseLrc(rawLrc);
             int substantiveLines = parsedLines.Count(l => !string.IsNullOrWhiteSpace(l.Text));
             if (substantiveLines < 4) continue;
+            if (!IsAcceptableResultLanguage(query, expectedArtist, firstArtist, parsedLines, out double scriptAdj)) continue;
 
             double durationPenalty = 0;
             if (duration > TimeSpan.Zero && song.TryGetProperty("duration", out var dEl) && dEl.ValueKind == JsonValueKind.Number)
@@ -533,25 +554,8 @@ internal sealed class LyricsService : IDisposable
                 durationPenalty = diff <= 12.0 ? diff : 12.0 + (diff - 12.0) * 0.35;
             }
 
-            double artistBoost = 0.0;
-            if (!string.IsNullOrWhiteSpace(expectedArtist)
-                && song.TryGetProperty("artists", out var artistsEl)
-                && artistsEl.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var a in artistsEl.EnumerateArray())
-                {
-                    string aName = a.TryGetProperty("name", out var an) && an.ValueKind == JsonValueKind.String
-                        ? an.GetString() ?? string.Empty
-                        : string.Empty;
-                    if (!string.IsNullOrWhiteSpace(aName) && aName.Contains(expectedArtist, StringComparison.OrdinalIgnoreCase))
-                    {
-                        artistBoost = -2.0;
-                        break;
-                    }
-                }
-            }
-
-            double score = 6.0 + durationPenalty + artistBoost;
+            double artistAdj = ComputeArtistScoreAdjustment(expectedArtist, firstArtist);
+            double score = 6.0 + durationPenalty + artistAdj + scriptAdj;
             var result = new LyricsResult(true, true, parsedLines, string.Empty, "NetEase");
             if (best == null || score < best.Score)
             {
@@ -569,7 +573,7 @@ internal sealed class LyricsService : IDisposable
         bool enforceTitleMatch,
         CancellationToken ct)
     {
-        string searchUrl = "https://genius.com/api/search/multi?per_page=6&q=" + Uri.EscapeDataString(query);
+        string searchUrl = "https://genius.com/api/search/multi?per_page=5&q=" + Uri.EscapeDataString(query);
         string? searchJson = await FetchGeniusTextAsync(searchUrl, "application/json", ct).ConfigureAwait(false);
         if (string.IsNullOrWhiteSpace(searchJson)) return null;
 
@@ -581,7 +585,7 @@ internal sealed class LyricsService : IDisposable
             return null;
         }
 
-        var candidates = new List<(string Url, double Priority)>();
+        var candidates = new List<(string Url, double Priority, string Artist)>();
         foreach (var sec in sectionsEl.EnumerateArray())
         {
             string? secType = sec.TryGetProperty("type", out var st) && st.ValueKind == JsonValueKind.String ? st.GetString() : null;
@@ -615,32 +619,27 @@ internal sealed class LyricsService : IDisposable
                     : string.Empty;
 
                 if (!CandidateMatches(expectedTitle, hitTitle, artistNames, enforceTitleMatch)) continue;
+                if (IsUnwantedLanguageOrVariant(query, fullTitle, artistNames)) continue;
 
-                double prio = TranslationNoiseRegex.IsMatch(fullTitle) ? 10.0 : 0.0;
-                if (!string.IsNullOrWhiteSpace(expectedArtist)
-                    && artistNames.Contains(expectedArtist, StringComparison.OrdinalIgnoreCase))
-                {
-                    prio -= 3.0;
-                }
-
+                double prio = ComputeArtistScoreAdjustment(expectedArtist, artistNames);
                 if (!candidates.Any(c => string.Equals(c.Url, songUrl, StringComparison.OrdinalIgnoreCase)))
                 {
-                    candidates.Add((songUrl, prio));
+                    candidates.Add((songUrl, prio, artistNames));
                 }
             }
         }
 
-        foreach (var (songUrl, prio) in candidates.OrderBy(c => c.Priority).Take(2))
+        foreach (var (songUrl, prio, artistNames) in candidates.OrderBy(c => c.Priority).Take(2))
         {
             string? html = await FetchGeniusTextAsync(songUrl, "text/html,application/xhtml+xml", ct).ConfigureAwait(false);
             if (string.IsNullOrWhiteSpace(html)) continue;
 
             var lines = ExtractGeniusLyricsLines(html);
-            if (lines.Count >= 3)
+            if (lines.Count >= 3 && IsAcceptableResultLanguage(query, expectedArtist, artistNames, lines, out double scriptAdj))
             {
                 return new ScoredCandidate(
                     new LyricsResult(true, false, lines, string.Empty, "Genius"),
-                    Score: 23.0 + Math.Max(0.0, prio),
+                    Score: 23.0 + prio + scriptAdj,
                     IsExactSyncedFastPath: false);
             }
         }
@@ -842,6 +841,111 @@ internal sealed class LyricsService : IDisposable
         return -1;
     }
 
+    private static bool IsUnwantedLanguageOrVariant(string expectedQuery, string candidateTitle, string candidateArtist)
+    {
+        foreach (Match m in TranslationNoiseRegex.Matches(candidateTitle))
+        {
+            if (!expectedQuery.Contains(m.Value, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        // Reject unrequested Devanagari/Hindi titles on non-Hindi searches
+        bool expectsHindi = ContainsDevanagari(expectedQuery) || HindiHintRegex.IsMatch(expectedQuery);
+        if (!expectsHindi && (ContainsDevanagari(candidateTitle) || ContainsDevanagari(candidateArtist)))
+        {
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool IsAcceptableResultLanguage(
+        string queryContext,
+        string expectedArtist,
+        string candidateArtist,
+        IReadOnlyList<LyricLine> lines,
+        out double scriptAdjustment)
+    {
+        scriptAdjustment = 0.0;
+        bool expectsHindi = ContainsDevanagari(queryContext) || HindiHintRegex.IsMatch(queryContext);
+        bool hasDevanagari = ContainsDevanagari(lines);
+        bool hasSinhala = ContainsSinhala(lines);
+
+        if (hasDevanagari && !expectsHindi)
+        {
+            if (!ArtistsMatch(expectedArtist, candidateArtist))
+            {
+                return false;
+            }
+            scriptAdjustment = 22.0;
+        }
+
+        if (hasSinhala && !expectsHindi)
+        {
+            scriptAdjustment -= 4.0;
+        }
+
+        return true;
+    }
+
+    private static double ComputeArtistScoreAdjustment(string expectedArtist, string candidateArtist)
+    {
+        if (string.IsNullOrWhiteSpace(expectedArtist)) return 0.0;
+        if (ArtistsMatch(expectedArtist, candidateArtist)) return -6.0;
+
+        string[] tokens = expectedArtist.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        bool isGenericChannel = tokens.Length > 0 && tokens.All(t => GenericChannelWords.Contains(t));
+        return isGenericChannel ? 0.0 : 14.0;
+    }
+
+    private static bool ArtistsMatch(string expectedArtist, string candidateArtist)
+    {
+        if (string.IsNullOrWhiteSpace(expectedArtist) || string.IsNullOrWhiteSpace(candidateArtist))
+        {
+            return false;
+        }
+
+        string a = NormalizeForComparison(expectedArtist);
+        string b = NormalizeForComparison(candidateArtist);
+        if (string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b)) return false;
+        if (b.Contains(a, StringComparison.Ordinal) || a.Contains(b, StringComparison.Ordinal)) return true;
+
+        string[] ta = a.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        string[] tb = b.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return ta.Any(t => t.Length >= 3 && !GenericChannelWords.Contains(t) && tb.Contains(t));
+    }
+
+    private static bool ContainsDevanagari(string text) =>
+        !string.IsNullOrEmpty(text) && text.Any(c => c >= '\u0900' && c <= '\u097F');
+
+    private static bool ContainsDevanagari(IReadOnlyList<LyricLine> lines)
+    {
+        int devCount = 0;
+        foreach (var l in lines)
+        {
+            foreach (char c in l.Text)
+            {
+                if (c >= '\u0900' && c <= '\u097F' && ++devCount >= 6) return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool ContainsSinhala(IReadOnlyList<LyricLine> lines)
+    {
+        int siCount = 0;
+        foreach (var l in lines)
+        {
+            foreach (char c in l.Text)
+            {
+                if (c >= '\u0D80' && c <= '\u0DFF' && ++siCount >= 6) return true;
+            }
+        }
+        return false;
+    }
+
     private static bool CandidateMatches(
         string expected,
         string candidateTitle,
@@ -867,8 +971,10 @@ internal sealed class LyricsService : IDisposable
 
         string[] tokensA = a.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         string[] tokensB = b.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        int minLen = Math.Min(tokensA.Length, tokensB.Length);
         int shared = tokensA.Count(t => t.Length >= 2 && tokensB.Contains(t));
-        return shared >= Math.Max(1, Math.Min(tokensA.Length, tokensB.Length) / 2);
+        int required = minLen >= 2 ? (minLen + 1) / 2 : 1;
+        return shared >= required;
     }
 
     private static string NormalizeForComparison(string text)

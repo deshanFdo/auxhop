@@ -14,6 +14,7 @@ namespace AudioSwitch;
 public partial class App : System.Windows.Application
 {
     private const string MutexName = "AudioSwitch_SingleInstance_Mutex_v2";
+    private const string SmokeTestMutexName = "AudioSwitch_SmokeTest_Mutex_v1";
     private const string WakePipeName = "AudioSwitch_WakeWindow_Pipe_v2";
 
     private Mutex? _instanceMutex;
@@ -63,6 +64,9 @@ public partial class App : System.Windows.Application
             return;
         }
 
+        bool isSmokeTest = e.Args.Any(a => a.Equals("--smoke-test", StringComparison.OrdinalIgnoreCase));
+        bool isDevBuildRun = isSmokeTest || InstallerService.IsDevOrBuildPath(Environment.ProcessPath);
+
         bool isUpdatedLaunch = e.Args.Any(a =>
             a.Equals("--updated", StringComparison.OrdinalIgnoreCase)
             || a.Equals("--expand", StringComparison.OrdinalIgnoreCase));
@@ -95,7 +99,7 @@ public partial class App : System.Windows.Application
             return;
         }
 
-        if (!InstallerService.VerifyInstalledBinaryIntegrity())
+        if (!isSmokeTest && !InstallerService.VerifyInstalledBinaryIntegrity())
         {
             var res = System.Windows.MessageBox.Show(
                 "AuxHop detected that its installed binary was modified outside the installer (SHA-256 / DPAPI seal mismatch).\n\n" +
@@ -111,25 +115,33 @@ public partial class App : System.Windows.Application
         }
 
         Version currentVersion = UpdateService.CurrentVersion;
-        if (InstallerService.NormalizeStandaloneExecutableNameIfLegacy(e.Args))
+        if (!isDevBuildRun && InstallerService.NormalizeStandaloneExecutableNameIfLegacy(e.Args))
         {
             Shutdown(0);
             return;
         }
-        bool hadInstalledEditionBeforeCleanup = InstallerService.HasAnyInstalledEdition();
+        bool hadInstalledEditionBeforeCleanup = !isDevBuildRun && InstallerService.HasAnyInstalledEdition();
         Version? preCleanupInstalledVer = hadInstalledEditionBeforeCleanup ? InstallerService.GetInstalledVersion() : null;
-        bool createdNew = TryAcquireInstanceMutex(out _instanceMutex);
+        string activeMutexName = isSmokeTest ? SmokeTestMutexName : MutexName;
+        bool createdNew = TryAcquireInstanceMutex(activeMutexName, out _instanceMutex);
         if (!createdNew && (isUpdatedLaunch || !string.IsNullOrWhiteSpace(cleanupOldPath)))
         {
             for (int attempt = 0; attempt < 15 && !createdNew; attempt++)
             {
                 await Task.Delay(100);
-                createdNew = TryAcquireInstanceMutex(out _instanceMutex);
+                createdNew = TryAcquireInstanceMutex(activeMutexName, out _instanceMutex);
             }
         }
 
         if (!createdNew)
         {
+            if (isDevBuildRun)
+            {
+                // Never kill or delete a user's active AuxHop binary when running from a build/dist folder.
+                Shutdown(0);
+                return;
+            }
+
             var (otherMaxVer, otherPaths) = InstallerService.GetOtherRunningInstances();
             if ((!InstallerService.IsRunningFromInstallDir() || isUpdatedLaunch)
                 && otherMaxVer != null
@@ -143,13 +155,13 @@ public partial class App : System.Windows.Application
                     InstallerService.CleanupSupersededBinaries(currentVersion, oldPath);
                 }
 
-                createdNew = TryAcquireInstanceMutex(out _instanceMutex);
+                createdNew = TryAcquireInstanceMutex(activeMutexName, out _instanceMutex);
                 if (!createdNew)
                 {
                     for (int attempt = 0; attempt < 10 && !createdNew; attempt++)
                     {
                         await Task.Delay(100);
-                        createdNew = TryAcquireInstanceMutex(out _instanceMutex);
+                        createdNew = TryAcquireInstanceMutex(activeMutexName, out _instanceMutex);
                     }
                     if (!createdNew)
                     {
@@ -182,8 +194,8 @@ public partial class App : System.Windows.Application
         }
 
         // If user launched a downloaded newer AuxHop-*.exe while an older installed edition (AuxHop/WaveDock/AudioSwitch) exists, auto-upgrade it.
-        if (!InstallerService.IsRunningFromInstallDir()
-            && !InstallerService.IsDevOrBuildPath(Environment.ProcessPath)
+        if (!isDevBuildRun
+            && !InstallerService.IsRunningFromInstallDir()
             && (hadInstalledEditionBeforeCleanup || InstallerService.HasAnyInstalledEdition()))
         {
             Version? installedVer = preCleanupInstalledVer ?? InstallerService.GetInstalledVersion();
@@ -198,20 +210,23 @@ public partial class App : System.Windows.Application
                 }
                 catch
                 {
-                    TryAcquireInstanceMutex(out _instanceMutex);
+                    TryAcquireInstanceMutex(activeMutexName, out _instanceMutex);
                 }
             }
         }
 
-        // Background cleanup of previous standalone executables, staging cache, and older Downloads copies
-        _ = Task.Run(async () =>
+        // Background cleanup of previous standalone executables, staging cache, and older Downloads copies (never in dev/smoke builds)
+        if (!isDevBuildRun)
         {
-            if (!string.IsNullOrWhiteSpace(cleanupOldPath))
+            _ = Task.Run(async () =>
             {
-                await Task.Delay(700);
-            }
-            InstallerService.CleanupSupersededBinaries(currentVersion, cleanupOldPath);
-        });
+                if (!string.IsNullOrWhiteSpace(cleanupOldPath))
+                {
+                    await Task.Delay(700);
+                }
+                InstallerService.CleanupSupersededBinaries(currentVersion, cleanupOldPath);
+            });
+        }
 
         base.OnStartup(e);
 
@@ -222,7 +237,10 @@ public partial class App : System.Windows.Application
         MainWindow = window;
         window.Show();
 
-        StartWakeListener(window);
+        if (!isSmokeTest)
+        {
+            StartWakeListener(window);
+        }
     }
 
     internal void ReleaseInstanceMutexForHandoff()
@@ -232,9 +250,9 @@ public partial class App : System.Windows.Application
         _instanceMutex = null;
     }
 
-    private static bool TryAcquireInstanceMutex(out Mutex? mutex)
+    private static bool TryAcquireInstanceMutex(string mutexName, out Mutex? mutex)
     {
-        var m = new Mutex(false, MutexName);
+        var m = new Mutex(false, mutexName);
         try
         {
             if (m.WaitOne(0, false))

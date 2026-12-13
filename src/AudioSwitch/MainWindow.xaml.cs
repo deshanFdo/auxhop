@@ -3459,6 +3459,7 @@ public partial class MainWindow : Window
     private async Task SwitchMusicProviderAsync(MusicAppKind targetKind, bool autoPlayOnSwitch)
     {
         bool targetIsYt = targetKind == MusicAppKind.YouTubeMusic;
+        HideMediaMissingAppPrompt();
         _settings.UseYouTubeMusicDefault = targetIsYt;
         _settings.Save();
         _media.SetPreferredProvider(targetIsYt);
@@ -3499,7 +3500,7 @@ public partial class MainWindow : Window
                             _settings.LastYtMusicWatchUrl = resolvedUrl;
                             _settings.Save();
                         });
-                    SetStatus(res.StatusMessage);
+                    ApplyMusicLaunchOutcome(res);
                 }
                 finally
                 {
@@ -3511,10 +3512,63 @@ public partial class MainWindow : Window
         UpdateMediaUi(_media.Current);
     }
 
+    private string? _mediaPromptActionUrl;
+
+    private void ApplyMusicLaunchOutcome(MusicLaunchOutcome outcome)
+    {
+        SetStatus(outcome.StatusMessage);
+        if (outcome.Status is MusicLaunchStatus.NotInstalled or MusicLaunchStatus.Failed
+            && !string.IsNullOrWhiteSpace(outcome.PromptTitle))
+        {
+            MediaMissingAppTitle.Text = outcome.PromptTitle;
+            MediaMissingAppBody.Text = outcome.PromptBody ?? outcome.StatusMessage;
+            MediaMissingAppActionBtn.Content = string.IsNullOrWhiteSpace(outcome.ActionLabel) ? "Download" : outcome.ActionLabel;
+            _mediaPromptActionUrl = outcome.ActionUrl;
+            MediaMissingAppActionBtn.Visibility = string.IsNullOrWhiteSpace(_mediaPromptActionUrl)
+                ? Visibility.Collapsed
+                : Visibility.Visible;
+            MediaMissingAppCard.Visibility = Visibility.Visible;
+            SpringExpandedHeightToFit();
+        }
+        else
+        {
+            HideMediaMissingAppPrompt();
+        }
+    }
+
+    private void HideMediaMissingAppPrompt()
+    {
+        if (MediaMissingAppCard.Visibility != Visibility.Visible) return;
+        MediaMissingAppCard.Visibility = Visibility.Collapsed;
+        _mediaPromptActionUrl = null;
+        SpringExpandedHeightToFit();
+    }
+
+    private void MediaMissingAppActionBtn_Click(object sender, RoutedEventArgs e)
+    {
+        string? url = _mediaPromptActionUrl;
+        if (string.IsNullOrWhiteSpace(url)) return;
+        try
+        {
+            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+        }
+        catch
+        {
+            SetStatus("Couldn't open browser link.");
+        }
+    }
+
+    private void MediaMissingAppDismissBtn_Click(object sender, RoutedEventArgs e)
+        => HideMediaMissingAppPrompt();
+
     private void MusicWindowBtn_Click(object sender, RoutedEventArgs e)
     {
         var kind = _settings.UseYouTubeMusicDefault ? MusicAppKind.YouTubeMusic : MusicAppKind.Spotify;
-        _musicApp?.ToggleWindowVisibility(kind);
+        if (_musicApp != null)
+        {
+            var outcome = _musicApp.ToggleWindowVisibility(kind);
+            ApplyMusicLaunchOutcome(outcome);
+        }
         UpdateMusicWindowAndProviderUi();
     }
 
@@ -3547,6 +3601,7 @@ public partial class MainWindow : Window
     {
         bool targetIsYt = _settings.UseYouTubeMusicDefault;
         var kind = targetIsYt ? MusicAppKind.YouTubeMusic : MusicAppKind.Spotify;
+        HideMediaMissingAppPrompt();
 
         await _media.PauseCompetingSessionsAsync(targetIsYt);
 
@@ -3579,7 +3634,7 @@ public partial class MainWindow : Window
                     _settings.LastYtMusicWatchUrl = resolvedUrl;
                     _settings.Save();
                 });
-            SetStatus(res.StatusMessage);
+            ApplyMusicLaunchOutcome(res);
         }
         finally
         {

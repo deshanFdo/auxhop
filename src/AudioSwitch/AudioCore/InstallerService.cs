@@ -18,7 +18,7 @@ internal sealed record InstallOptions(
 internal static class InstallerService
 {
     public const string AppDisplayName = "AuxHop";
-    public const string AppVersion = "1.6.5";
+    public const string AppVersion = "1.6.6";
     public const string PublisherName = "AuxHop Labs";
     public const string RepoUrl = "https://github.com/deshanFdo/bluetooth-AUX";
 
@@ -529,6 +529,7 @@ internal static class InstallerService
 
         await InstallAsync(new InstallOptions(startMenu, desktop, startup, LaunchAfterInstall: true));
         Version curVer = Version.TryParse(AppVersion, out var parsed) ? parsed : new Version(0, 0, 0);
+        RepointShortcutsIfTargetMatches(previousExePath, DefaultExePath);
         CleanupSupersededBinaries(curVer, previousExePath);
         LaunchInstalledApp(launchWithUpdatedBanner ? "--updated" : null);
         ScheduleStagedUpdateCleanup();
@@ -769,6 +770,7 @@ internal static class InstallerService
     {
         int deleted = 0;
         string? selfExe = Environment.ProcessPath != null ? Path.GetFullPath(Environment.ProcessPath) : null;
+        if (IsDevOrBuildPath(selfExe)) return 0;
         string managedInstallExe = Path.GetFullPath(protectedInstallExe ?? DefaultExePath);
 
         // 1. Delete explicit previous running executable if passed via --cleanup-old and safe
@@ -897,6 +899,14 @@ internal static class InstallerService
             }
 
             if (!isSuperseded) return;
+
+            string? replacementTarget = File.Exists(managedInstallExe)
+                ? managedInstallExe
+                : (selfExe != null && !IsStagingExecutable(selfExe) ? selfExe : null);
+            if (!string.IsNullOrWhiteSpace(replacementTarget))
+            {
+                RepointShortcutsIfTargetMatches(full, replacementTarget);
+            }
 
             if (TryDeleteFileWithRetries(full, attempts: 12))
             {
@@ -1027,6 +1037,88 @@ internal static class InstallerService
             proc.Dispose();
         }
         await Task.Delay(300);
+    }
+
+    private static bool IsStagingExecutable(string? exePath)
+    {
+        if (string.IsNullOrWhiteSpace(exePath)) return false;
+        string full = Path.GetFullPath(exePath);
+        foreach (string stagingName in new[] { "AuxHop-Update", "WaveDock-Update" })
+        {
+            string stagingRoot = Path.GetFullPath(Path.Combine(Path.GetTempPath(), stagingName)).TrimEnd('\\') + Path.DirectorySeparatorChar;
+            if (full.StartsWith(stagingRoot, StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        return false;
+    }
+
+    internal static void RepointShortcutsIfTargetMatches(string? oldExePath, string newExePath)
+    {
+        if (string.IsNullOrWhiteSpace(newExePath) || !File.Exists(newExePath) || IsStagingExecutable(newExePath))
+        {
+            return;
+        }
+
+        string fullNew = Path.GetFullPath(newExePath);
+        string? fullOld = !string.IsNullOrWhiteSpace(oldExePath) ? Path.GetFullPath(oldExePath) : null;
+        if (fullOld != null && string.Equals(fullOld, fullNew, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        string? newWorkDir = Path.GetDirectoryName(fullNew);
+        string[] roots =
+        [
+            Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.StartMenu), "Programs")
+        ];
+
+        foreach (string root in roots)
+        {
+            if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root)) continue;
+            IEnumerable<string> links;
+            try
+            {
+                links = Directory.EnumerateFiles(root, "*.lnk", SearchOption.AllDirectories);
+            }
+            catch
+            {
+                continue;
+            }
+
+            foreach (string lnk in links)
+            {
+                try
+                {
+                    var link = (IShellLinkW)new ShellLinkCoClass();
+                    var persist = (IPersistFile)link;
+                    persist.Load(lnk, 2); // STGM_READWRITE
+
+                    var targetBuf = new StringBuilder(520);
+                    link.GetPath(targetBuf, targetBuf.Capacity, IntPtr.Zero, 0);
+                    string target = targetBuf.ToString().Trim();
+                    if (string.IsNullOrWhiteSpace(target)) continue;
+
+                    string fullTarget = Path.GetFullPath(target);
+                    bool matchesExplicit = fullOld != null
+                        && string.Equals(fullTarget, fullOld, StringComparison.OrdinalIgnoreCase);
+                    bool matchesSupersededSameDir = fullOld == null
+                        && TryParseInstallerFileVersion(Path.GetFileName(fullTarget), out var lnkVer)
+                        && Version.TryParse(AppVersion, out var curVer)
+                        && lnkVer < curVer;
+
+                    if (!matchesExplicit && !matchesSupersededSameDir) continue;
+
+                    link.SetPath(fullNew);
+                    if (!string.IsNullOrWhiteSpace(newWorkDir))
+                    {
+                        link.SetWorkingDirectory(newWorkDir);
+                    }
+                    link.SetIconLocation(fullNew, 0);
+                    persist.Save(lnk, true);
+                }
+                catch { }
+            }
+        }
     }
 
     private static void CreateShortcut(string shortcutPath, string targetExe, string workingDir, string description)

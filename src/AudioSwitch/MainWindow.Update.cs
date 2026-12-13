@@ -190,6 +190,10 @@ public partial class MainWindow
                         string sibling = Path.Combine(curDir, info.FileName);
                         File.Copy(staged, sibling, overwrite: true);
                         launchTarget = sibling;
+                        if (!string.IsNullOrWhiteSpace(currentExe))
+                        {
+                            InstallerService.RepointShortcutsIfTargetMatches(currentExe, sibling);
+                        }
                     }
                     catch { }
                 }
