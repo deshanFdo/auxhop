@@ -3,11 +3,11 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Windows;
 using System.Windows.Automation;
+using System.Windows.Media;
 using System.Windows.Threading;
 using Microsoft.Win32;
-using Drawing = System.Drawing;
-using Forms = System.Windows.Forms;
 
 namespace AudioSwitch.AudioCore;
 
@@ -113,9 +113,6 @@ internal sealed class MusicAppControllerService : IDisposable
     [DllImport("user32.dll", SetLastError = true)]
     private static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
 
-    [DllImport("user32.dll")]
-    private static extern bool DestroyIcon(IntPtr hIcon);
-
     [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl)]
     private static extern int sqlite3_open_v2(
         [MarshalAs(UnmanagedType.LPUTF8Str)] string filename,
@@ -195,9 +192,7 @@ internal sealed class MusicAppControllerService : IDisposable
         public required MusicAppKind Kind { get; init; }
         public required string DisplayName { get; init; }
         public HashSet<IntPtr> KnownHwnds { get; } = new();
-        public Forms.NotifyIcon? TrayIcon { get; set; }
-        public Drawing.Icon? IconHandle { get; set; }
-        public IntPtr IconGdiHandle { get; set; }
+        public NativeTrayIcon? TrayIcon { get; set; }
         public bool UserRequestedVisible { get; set; }
     }
 
@@ -1067,54 +1062,25 @@ internal sealed class MusicAppControllerService : IDisposable
             return;
         }
 
-        var menu = new Forms.ContextMenuStrip
+        TrayMenuEntry?[] entries =
+        [
+            new("Play / Pause", () => _ = _dispatcher.InvokeAsync(_onTogglePlayPause)),
+            new("Next Track", () => _ = _dispatcher.InvokeAsync(_onNextTrack)),
+            new("Previous Track", () => _ = _dispatcher.InvokeAsync(_onPreviousTrack)),
+            null,
+            new($"Show / Hide {slot.DisplayName}", () => _dispatcher.BeginInvoke(() => ToggleWindowVisibility(slot.Kind))),
+            new($"Quit {slot.DisplayName}", () => _dispatcher.BeginInvoke(() => QuitApp(slot.Kind)))
+        ];
+
+        IntPtr hIcon = CreateTrayIcon(slot.Kind);
+        slot.TrayIcon = new NativeTrayIcon(
+            hIcon,
+            ownsIcon: true,
+            tooltip: $"{slot.DisplayName} (Hidden Tray \u2014 Click to Show/Hide)",
+            menuEntries: entries,
+            onLeftClick: () => _dispatcher.BeginInvoke(() => ToggleWindowVisibility(slot.Kind)))
         {
-            Renderer = new AudioSwitch.DarkTrayMenuRenderer(),
-            ShowImageMargin = false
-        };
-
-        var playItem = new Forms.ToolStripMenuItem("Play / Pause");
-        playItem.Click += (_, _) => _ = _dispatcher.InvokeAsync(_onTogglePlayPause);
-
-        var nextItem = new Forms.ToolStripMenuItem("Next Track");
-        nextItem.Click += (_, _) => _ = _dispatcher.InvokeAsync(_onNextTrack);
-
-        var prevItem = new Forms.ToolStripMenuItem("Previous Track");
-        prevItem.Click += (_, _) => _ = _dispatcher.InvokeAsync(_onPreviousTrack);
-
-        var showItem = new Forms.ToolStripMenuItem($"Show / Hide {slot.DisplayName}");
-        showItem.Click += (_, _) => _dispatcher.BeginInvoke(() => ToggleWindowVisibility(slot.Kind));
-
-        var quitItem = new Forms.ToolStripMenuItem($"Quit {slot.DisplayName}");
-        quitItem.Click += (_, _) => _dispatcher.BeginInvoke(() => QuitApp(slot.Kind));
-
-        menu.Items.Add(playItem);
-        menu.Items.Add(nextItem);
-        menu.Items.Add(prevItem);
-        menu.Items.Add(new Forms.ToolStripSeparator());
-        menu.Items.Add(showItem);
-        menu.Items.Add(quitItem);
-
-        if (slot.IconHandle == null)
-        {
-            slot.IconHandle = CreateTrayIcon(slot.Kind, out IntPtr gdi);
-            slot.IconGdiHandle = gdi;
-        }
-
-        slot.TrayIcon = new Forms.NotifyIcon
-        {
-            Icon = slot.IconHandle,
-            Text = $"{slot.DisplayName} (Hidden Tray — Click to Show/Hide)",
-            Visible = true,
-            ContextMenuStrip = menu
-        };
-
-        slot.TrayIcon.MouseClick += (_, args) =>
-        {
-            if (args.Button == Forms.MouseButtons.Left)
-            {
-                _dispatcher.BeginInvoke(() => ToggleWindowVisibility(slot.Kind));
-            }
+            Visible = true
         };
     }
 
@@ -1134,49 +1100,66 @@ internal sealed class MusicAppControllerService : IDisposable
         }
     }
 
-    private static Drawing.Icon CreateTrayIcon(MusicAppKind kind, out IntPtr hIconOut)
+    private static IntPtr CreateTrayIcon(MusicAppKind kind)
     {
-        using var bmp = new Drawing.Bitmap(32, 32);
-        using (var g = Drawing.Graphics.FromImage(bmp))
+        var visual = new DrawingVisual();
+        using (var dc = visual.RenderOpen())
         {
-            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            g.Clear(Drawing.Color.Transparent);
-
             if (kind == MusicAppKind.Spotify)
             {
-                using var bgBrush = new Drawing.SolidBrush(Drawing.Color.FromArgb(29, 185, 84));
-                g.FillEllipse(bgBrush, 1, 1, 30, 30);
+                var bgBrush = new SolidColorBrush(Color.FromRgb(29, 185, 84));
+                bgBrush.Freeze();
+                dc.DrawEllipse(bgBrush, null, new Point(16, 16), 15, 15);
 
-                using var pen = new Drawing.Pen(Drawing.Color.FromArgb(11, 15, 25), 2.8f)
+                var strokeBrush = new SolidColorBrush(Color.FromRgb(11, 15, 25));
+                strokeBrush.Freeze();
+                var pen = new Pen(strokeBrush, 2.7)
                 {
-                    StartCap = System.Drawing.Drawing2D.LineCap.Round,
-                    EndCap = System.Drawing.Drawing2D.LineCap.Round
+                    StartLineCap = PenLineCap.Round,
+                    EndLineCap = PenLineCap.Round
                 };
-                g.DrawArc(pen, 6, 9, 20, 14, 215, 110);
-                g.DrawArc(pen, 8, 14, 16, 12, 215, 110);
-                g.DrawArc(pen, 10, 19, 12, 10, 215, 110);
+                pen.Freeze();
+
+                DrawArc(dc, pen, new Point(7.5, 12.2), new Point(24.5, 12.6), new Size(16, 7));
+                DrawArc(dc, pen, new Point(9.2, 16.8), new Point(22.8, 17.2), new Size(13, 6));
+                DrawArc(dc, pen, new Point(11.0, 21.3), new Point(21.0, 21.6), new Size(10, 5));
             }
             else
             {
-                using var bgBrush = new Drawing.SolidBrush(Drawing.Color.FromArgb(239, 68, 68));
-                g.FillEllipse(bgBrush, 1, 1, 30, 30);
+                var bgBrush = new SolidColorBrush(Color.FromRgb(239, 68, 68));
+                bgBrush.Freeze();
+                dc.DrawEllipse(bgBrush, null, new Point(16, 16), 15, 15);
 
-                using var ringPen = new Drawing.Pen(Drawing.Color.White, 2.0f);
-                g.DrawEllipse(ringPen, 5, 5, 22, 22);
+                var whiteBrush = Brushes.White;
+                var ringPen = new Pen(whiteBrush, 2.0);
+                ringPen.Freeze();
+                dc.DrawEllipse(null, ringPen, new Point(16, 16), 11, 11);
 
-                using var triBrush = new Drawing.SolidBrush(Drawing.Color.White);
-                Drawing.PointF[] tri =
-                [
-                    new Drawing.PointF(13.5f, 10.5f),
-                    new Drawing.PointF(22.0f, 16.0f),
-                    new Drawing.PointF(13.5f, 21.5f)
-                ];
-                g.FillPolygon(triBrush, tri);
+                var tri = new StreamGeometry();
+                using (var ctx = tri.Open())
+                {
+                    ctx.BeginFigure(new Point(13.5, 10.5), true, true);
+                    ctx.LineTo(new Point(22.0, 16.0), true, false);
+                    ctx.LineTo(new Point(13.5, 21.5), true, false);
+                }
+                tri.Freeze();
+                dc.DrawGeometry(whiteBrush, null, tri);
             }
         }
 
-        hIconOut = bmp.GetHicon();
-        return Drawing.Icon.FromHandle(hIconOut);
+        return NativeTrayIcon.CreateIconFromVisual(visual, 32, 32);
+    }
+
+    private static void DrawArc(DrawingContext dc, Pen pen, Point start, Point end, Size radius)
+    {
+        var g = new StreamGeometry();
+        using (var ctx = g.Open())
+        {
+            ctx.BeginFigure(start, false, false);
+            ctx.ArcTo(end, radius, 0, false, SweepDirection.Clockwise, true, false);
+        }
+        g.Freeze();
+        dc.DrawGeometry(null, pen, g);
     }
 
     public void Dispose()
@@ -1191,13 +1174,6 @@ internal sealed class MusicAppControllerService : IDisposable
                 slot.TrayIcon.Visible = false;
                 slot.TrayIcon.Dispose();
                 slot.TrayIcon = null;
-            }
-            slot.IconHandle?.Dispose();
-            slot.IconHandle = null;
-            if (slot.IconGdiHandle != IntPtr.Zero)
-            {
-                DestroyIcon(slot.IconGdiHandle);
-                slot.IconGdiHandle = IntPtr.Zero;
             }
         }
     }

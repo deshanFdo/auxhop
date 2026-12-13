@@ -1,6 +1,5 @@
 using System.IO;
 using System.Windows.Media.Imaging;
-using Windows.Media.Control;
 
 namespace AudioSwitch.AudioCore;
 
@@ -65,12 +64,12 @@ internal static class MediaTimelineHelper
 
 /// <summary>
 /// Event-driven Windows SMTC client supporting Spotify, Chrome/YouTube, Edge, VLC, etc.
-/// Consumes 0% CPU when idle.
+/// Consumes 0% CPU when idle and uses direct WinRT COM interop (zero Microsoft.Windows.SDK.NET dependency).
 /// </summary>
 internal sealed class MediaPlayerService : IDisposable
 {
-    private GlobalSystemMediaTransportControlsSessionManager? _manager;
-    private GlobalSystemMediaTransportControlsSession? _currentSession;
+    private WinRtSmtcInterop.SmtcSessionManager? _manager;
+    private WinRtSmtcInterop.SmtcSession? _currentSession;
     private readonly SemaphoreSlim _syncLock = new(1, 1);
     private CancellationTokenSource? _exclusivityCts;
     private long _exclusivityUntilTicks;
@@ -90,8 +89,8 @@ internal sealed class MediaPlayerService : IDisposable
     {
         try
         {
-            _manager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
-            if (_disposed) return;
+            _manager = await WinRtSmtcInterop.RequestManagerAsync();
+            if (_disposed || _manager == null) return;
 
             _manager.CurrentSessionChanged += Manager_CurrentSessionChanged;
             _manager.SessionsChanged += Manager_SessionsChanged;
@@ -103,14 +102,30 @@ internal sealed class MediaPlayerService : IDisposable
         }
     }
 
-    public bool HasAnySession => (_currentSession ?? _manager?.GetCurrentSession()) != null;
+    public bool HasAnySession
+    {
+        get
+        {
+            if (_currentSession != null) return true;
+            using var cur = _manager?.GetCurrentSession();
+            return cur != null;
+        }
+    }
 
     public bool HasSessionForProvider(bool preferYouTubeMusic)
     {
         if (_manager == null) return false;
         try
         {
-            return FindSessionForProvider(_manager.GetSessions(), preferYouTubeMusic) != null;
+            var sessions = _manager.GetSessions();
+            try
+            {
+                return FindSessionForProvider(sessions, preferYouTubeMusic) != null;
+            }
+            finally
+            {
+                DisposeSessionsExcept(sessions, null);
+            }
         }
         catch
         {
@@ -125,10 +140,16 @@ internal sealed class MediaPlayerService : IDisposable
 
         try
         {
-            var preferred = FindSessionForProvider(_manager.GetSessions(), preferYouTubeMusic);
-            if (preferred != null && preferred != _currentSession)
+            var sessions = _manager.GetSessions();
+            var preferred = FindSessionForProvider(sessions, preferYouTubeMusic);
+            if (preferred != null && !preferred.IsSameSession(_currentSession))
             {
+                DisposeSessionsExcept(sessions, preferred);
                 _ = BindSessionAsync(preferred);
+            }
+            else
+            {
+                DisposeSessionsExcept(sessions, null);
             }
         }
         catch { }
@@ -169,16 +190,23 @@ internal sealed class MediaPlayerService : IDisposable
         if (_manager == null) return;
         try
         {
-            foreach (var session in _manager.GetSessions())
+            var sessions = _manager.GetSessions();
+            try
             {
-                if (IsSessionMatchingProvider(session, targetIsYouTubeMusic, allowAnyBrowserFallback: true)) continue;
-
-                var status = session.GetPlaybackInfo().PlaybackStatus;
-                if (status == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing
-                    || status == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Changing)
+                foreach (var session in sessions)
                 {
-                    await session.TryPauseAsync();
+                    if (IsSessionMatchingProvider(session, targetIsYouTubeMusic, allowAnyBrowserFallback: true)) continue;
+
+                    var status = session.GetPlaybackInfo().PlaybackStatus;
+                    if (status == SmtcPlaybackStatus.Playing || status == SmtcPlaybackStatus.Changing)
+                    {
+                        await session.TryPauseAsync();
+                    }
                 }
+            }
+            finally
+            {
+                DisposeSessionsExcept(sessions, null);
             }
         }
         catch { }
@@ -192,19 +220,24 @@ internal sealed class MediaPlayerService : IDisposable
         if (_manager == null) return false;
         try
         {
-            var matched = FindSessionForProvider(_manager.GetSessions(), preferYouTubeMusic);
+            var sessions = _manager.GetSessions();
+            var matched = FindSessionForProvider(sessions, preferYouTubeMusic);
             if (matched == null)
             {
+                DisposeSessionsExcept(sessions, null);
                 return false;
             }
 
-            if (matched != _currentSession)
+            bool boundNew = !matched.IsSameSession(_currentSession);
+            DisposeSessionsExcept(sessions, matched);
+            if (boundNew)
             {
                 await BindSessionAsync(matched);
             }
 
-            if (matched.GetPlaybackInfo().PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing)
+            if (matched.GetPlaybackInfo().PlaybackStatus == SmtcPlaybackStatus.Playing)
             {
+                if (!boundNew) matched.Dispose();
                 return true;
             }
 
@@ -215,8 +248,8 @@ internal sealed class MediaPlayerService : IDisposable
             }
             await RefreshFromSessionAsync(matched);
             var status = matched.GetPlaybackInfo().PlaybackStatus;
-            return status == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing
-                   || status == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Changing;
+            if (!boundNew) matched.Dispose();
+            return status == SmtcPlaybackStatus.Playing || status == SmtcPlaybackStatus.Changing;
         }
         catch
         {
@@ -224,8 +257,8 @@ internal sealed class MediaPlayerService : IDisposable
         }
     }
 
-    private GlobalSystemMediaTransportControlsSession? FindSessionForProvider(
-        IReadOnlyList<GlobalSystemMediaTransportControlsSession> sessions,
+    private WinRtSmtcInterop.SmtcSession? FindSessionForProvider(
+        IReadOnlyList<WinRtSmtcInterop.SmtcSession> sessions,
         bool preferYouTubeMusic)
     {
         if (preferYouTubeMusic)
@@ -241,22 +274,22 @@ internal sealed class MediaPlayerService : IDisposable
         }
 
         return sessions.FirstOrDefault(s =>
-            s.SourceAppUserModelId?.Contains("spotify", StringComparison.OrdinalIgnoreCase) == true);
+            s.SourceAppUserModelId.Contains("spotify", StringComparison.OrdinalIgnoreCase));
     }
 
     private bool IsSessionMatchingProvider(
-        GlobalSystemMediaTransportControlsSession? session,
+        WinRtSmtcInterop.SmtcSession? session,
         bool preferYouTubeMusic,
         bool allowAnyBrowserFallback)
     {
         if (session == null) return false;
-        string? appId = session.SourceAppUserModelId;
+        string appId = session.SourceAppUserModelId;
         if (preferYouTubeMusic)
         {
             if (IsYouTubeMusicAppId(appId)) return true;
             return IsBrowserAppId(appId) && (allowAnyBrowserFallback || IsYouTubeMusicRunningCheck == null || IsYouTubeMusicRunningCheck());
         }
-        return appId?.Contains("spotify", StringComparison.OrdinalIgnoreCase) == true;
+        return appId.Contains("spotify", StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool IsYouTubeMusicAppId(string? appId)
@@ -280,18 +313,26 @@ internal sealed class MediaPlayerService : IDisposable
         if (_manager == null) return;
         try
         {
-            var session = FindSessionForProvider(_manager.GetSessions(), preferYouTubeMusic);
-            if (session == null && IsSessionMatchingProvider(_currentSession, preferYouTubeMusic, allowAnyBrowserFallback: false))
+            var sessions = _manager.GetSessions();
+            var session = FindSessionForProvider(sessions, preferYouTubeMusic);
+            if (session != null)
             {
-                session = _currentSession;
+                bool bindNew = !session.IsSameSession(_currentSession);
+                DisposeSessionsExcept(sessions, session);
+                if (bindNew)
+                {
+                    await BindSessionAsync(session);
+                }
+                await session.TryTogglePlayPauseAsync();
+                if (!bindNew) session.Dispose();
+                return;
             }
-            if (session == null) return;
 
-            if (session != _currentSession)
+            DisposeSessionsExcept(sessions, null);
+            if (IsSessionMatchingProvider(_currentSession, preferYouTubeMusic, allowAnyBrowserFallback: false) && _currentSession != null)
             {
-                await BindSessionAsync(session);
+                await _currentSession.TryTogglePlayPauseAsync();
             }
-            await session.TryTogglePlayPauseAsync();
         }
         catch { }
     }
@@ -300,30 +341,76 @@ internal sealed class MediaPlayerService : IDisposable
     {
         if (_manager == null) return;
         _seekHoldUntilTicks = 0;
-        var session = FindSessionForProvider(_manager.GetSessions(), preferYouTubeMusic)
-                      ?? (IsSessionMatchingProvider(_currentSession, preferYouTubeMusic, allowAnyBrowserFallback: false) ? _currentSession : null);
-        if (session == null) return;
-        try { await session.TrySkipNextAsync(); } catch { }
+        var sessions = _manager.GetSessions();
+        var matched = FindSessionForProvider(sessions, preferYouTubeMusic);
+        if (matched != null)
+        {
+            DisposeSessionsExcept(sessions, matched);
+            try { await matched.TrySkipNextAsync(); } catch { }
+            matched.Dispose();
+            return;
+        }
+
+        DisposeSessionsExcept(sessions, null);
+        if (IsSessionMatchingProvider(_currentSession, preferYouTubeMusic, allowAnyBrowserFallback: false) && _currentSession != null)
+        {
+            try { await _currentSession.TrySkipNextAsync(); } catch { }
+        }
     }
 
     public async Task PreviousPreferredAsync(bool preferYouTubeMusic)
     {
         if (_manager == null) return;
         _seekHoldUntilTicks = 0;
-        var session = FindSessionForProvider(_manager.GetSessions(), preferYouTubeMusic)
-                      ?? (IsSessionMatchingProvider(_currentSession, preferYouTubeMusic, allowAnyBrowserFallback: false) ? _currentSession : null);
-        if (session == null) return;
-        try { await session.TrySkipPreviousAsync(); } catch { }
+        var sessions = _manager.GetSessions();
+        var matched = FindSessionForProvider(sessions, preferYouTubeMusic);
+        if (matched != null)
+        {
+            DisposeSessionsExcept(sessions, matched);
+            try { await matched.TrySkipPreviousAsync(); } catch { }
+            matched.Dispose();
+            return;
+        }
+
+        DisposeSessionsExcept(sessions, null);
+        if (IsSessionMatchingProvider(_currentSession, preferYouTubeMusic, allowAnyBrowserFallback: false) && _currentSession != null)
+        {
+            try { await _currentSession.TrySkipPreviousAsync(); } catch { }
+        }
     }
 
     public async Task<bool> SeekPreferredAsync(bool preferYouTubeMusic, TimeSpan relativePosition)
     {
         if (_manager == null) return false;
 
-        var session = FindSessionForProvider(_manager.GetSessions(), preferYouTubeMusic)
-                      ?? (IsSessionMatchingProvider(_currentSession, preferYouTubeMusic, allowAnyBrowserFallback: true) ? _currentSession : null)
-                      ?? _currentSession
-                      ?? _manager.GetCurrentSession();
+        var sessions = _manager.GetSessions();
+        WinRtSmtcInterop.SmtcSession? matched = FindSessionForProvider(sessions, preferYouTubeMusic);
+        WinRtSmtcInterop.SmtcSession? ownedToDispose = null;
+
+        WinRtSmtcInterop.SmtcSession? session = matched;
+        if (session != null)
+        {
+            DisposeSessionsExcept(sessions, session);
+            ownedToDispose = session;
+        }
+        else
+        {
+            DisposeSessionsExcept(sessions, null);
+            if (IsSessionMatchingProvider(_currentSession, preferYouTubeMusic, allowAnyBrowserFallback: true))
+            {
+                session = _currentSession;
+            }
+            else if (_currentSession != null)
+            {
+                session = _currentSession;
+            }
+            else
+            {
+                session = _manager.GetCurrentSession();
+                ownedToDispose = session;
+            }
+        }
+
         if (session == null) return false;
 
         try
@@ -339,7 +426,7 @@ internal sealed class MediaPlayerService : IDisposable
                 : (relativePosition > duration ? duration : relativePosition);
 
             var playback = session.GetPlaybackInfo();
-            bool wasPlaying = playback.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+            bool wasPlaying = playback.PlaybackStatus == SmtcPlaybackStatus.Playing;
             double rate = playback.PlaybackRate ?? (Current.PlaybackRate > 0 ? Current.PlaybackRate : 1.0);
             if (rate <= 0) rate = 1.0;
 
@@ -372,49 +459,84 @@ internal sealed class MediaPlayerService : IDisposable
         {
             return false;
         }
+        finally
+        {
+            ownedToDispose?.Dispose();
+        }
     }
 
-    private async void Manager_CurrentSessionChanged(
-        GlobalSystemMediaTransportControlsSessionManager sender,
-        CurrentSessionChangedEventArgs args)
+    private static void DisposeSessionsExcept(
+        IReadOnlyList<WinRtSmtcInterop.SmtcSession> sessions,
+        WinRtSmtcInterop.SmtcSession? keep)
     {
-        if (_disposed) return;
-        var next = sender.GetCurrentSession();
+        foreach (var s in sessions)
+        {
+            if (!ReferenceEquals(s, keep))
+            {
+                s.Dispose();
+            }
+        }
+    }
+
+    private async void Manager_CurrentSessionChanged()
+    {
+        if (_disposed || _manager == null) return;
+        var next = _manager.GetCurrentSession();
         if (Environment.TickCount64 < _exclusivityUntilTicks
             && next != null
             && !IsSessionMatchingProvider(next, _preferYouTubeMusic, allowAnyBrowserFallback: true))
         {
             var st = next.GetPlaybackInfo().PlaybackStatus;
-            if (st == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing
-                || st == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Changing)
+            if (st == SmtcPlaybackStatus.Playing || st == SmtcPlaybackStatus.Changing)
             {
                 try { await next.TryPauseAsync(); } catch { }
             }
-            var preferredLocked = FindSessionForProvider(sender.GetSessions(), _preferYouTubeMusic);
+            next.Dispose();
+
+            var sessions = _manager.GetSessions();
+            var preferredLocked = FindSessionForProvider(sessions, _preferYouTubeMusic);
+            DisposeSessionsExcept(sessions, preferredLocked);
             if (preferredLocked != null) await BindSessionAsync(preferredLocked);
             return;
         }
 
-        if (next != null && next.GetPlaybackInfo().PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing)
+        if (next != null && next.GetPlaybackInfo().PlaybackStatus == SmtcPlaybackStatus.Playing)
         {
             await BindSessionAsync(next);
             return;
         }
 
-        var preferred = FindSessionForProvider(sender.GetSessions(), _preferYouTubeMusic);
-        await BindSessionAsync(preferred ?? next);
+        var all = _manager.GetSessions();
+        var preferred = FindSessionForProvider(all, _preferYouTubeMusic);
+        DisposeSessionsExcept(all, preferred);
+        if (preferred != null)
+        {
+            next?.Dispose();
+            await BindSessionAsync(preferred);
+        }
+        else
+        {
+            await BindSessionAsync(next);
+        }
     }
 
-    private async void Manager_SessionsChanged(
-        GlobalSystemMediaTransportControlsSessionManager sender,
-        SessionsChangedEventArgs args)
+    private async void Manager_SessionsChanged()
     {
-        if (_disposed) return;
-        var sessions = sender.GetSessions();
+        if (_disposed || _manager == null) return;
+        var sessions = _manager.GetSessions();
         var next = FindSessionForProvider(sessions, _preferYouTubeMusic)
-                   ?? sender.GetCurrentSession()
                    ?? sessions.FirstOrDefault();
-        if (next != null && next != _currentSession)
+        if (next == null)
+        {
+            DisposeSessionsExcept(sessions, null);
+            next = _manager.GetCurrentSession();
+        }
+        else
+        {
+            DisposeSessionsExcept(sessions, next);
+        }
+
+        if (next != null && !next.IsSameSession(_currentSession))
         {
             await BindSessionAsync(next);
         }
@@ -422,27 +544,26 @@ internal sealed class MediaPlayerService : IDisposable
         {
             await BindSessionAsync(null);
         }
+        else
+        {
+            next?.Dispose();
+        }
     }
 
-    private async void Session_MediaPropertiesChanged(
-        GlobalSystemMediaTransportControlsSession sender,
-        MediaPropertiesChangedEventArgs args)
+    private async void Session_MediaPropertiesChanged(WinRtSmtcInterop.SmtcSession sender)
     {
-        if (_disposed || sender != _currentSession) return;
+        if (_disposed || !sender.IsSameSession(_currentSession)) return;
         await RefreshFromSessionAsync(sender);
     }
 
-    private async void Session_PlaybackInfoChanged(
-        GlobalSystemMediaTransportControlsSession sender,
-        PlaybackInfoChangedEventArgs args)
+    private async void Session_PlaybackInfoChanged(WinRtSmtcInterop.SmtcSession sender)
     {
-        if (_disposed || sender != _currentSession) return;
+        if (_disposed || !sender.IsSameSession(_currentSession)) return;
         if (Environment.TickCount64 < _exclusivityUntilTicks
             && !IsSessionMatchingProvider(sender, _preferYouTubeMusic, allowAnyBrowserFallback: true))
         {
             var st = sender.GetPlaybackInfo().PlaybackStatus;
-            if (st == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing
-                || st == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Changing)
+            if (st == SmtcPlaybackStatus.Playing || st == SmtcPlaybackStatus.Changing)
             {
                 try { await sender.TryPauseAsync(); } catch { }
                 return;
@@ -451,30 +572,40 @@ internal sealed class MediaPlayerService : IDisposable
         await RefreshFromSessionAsync(sender);
     }
 
-    private async void Session_TimelinePropertiesChanged(
-        GlobalSystemMediaTransportControlsSession sender,
-        TimelinePropertiesChangedEventArgs args)
+    private async void Session_TimelinePropertiesChanged(WinRtSmtcInterop.SmtcSession sender)
     {
-        if (_disposed || sender != _currentSession) return;
+        if (_disposed || !sender.IsSameSession(_currentSession)) return;
         await RefreshFromSessionAsync(sender);
     }
 
-    private async Task BindSessionAsync(GlobalSystemMediaTransportControlsSession? session)
+    private async Task BindSessionAsync(WinRtSmtcInterop.SmtcSession? session)
     {
         await _syncLock.WaitAsync();
         try
         {
+            if (session != null && session.IsSameSession(_currentSession))
+            {
+                if (!ReferenceEquals(session, _currentSession))
+                {
+                    session.Dispose();
+                }
+                return;
+            }
+
             if (_currentSession != null)
             {
                 _currentSession.MediaPropertiesChanged -= Session_MediaPropertiesChanged;
                 _currentSession.PlaybackInfoChanged -= Session_PlaybackInfoChanged;
                 _currentSession.TimelinePropertiesChanged -= Session_TimelinePropertiesChanged;
+                _currentSession.Dispose();
+                _currentSession = null;
             }
 
             _currentSession = session;
 
             if (_currentSession != null)
             {
+                _currentSession.HookEvents();
                 _currentSession.MediaPropertiesChanged += Session_MediaPropertiesChanged;
                 _currentSession.PlaybackInfoChanged += Session_PlaybackInfoChanged;
                 _currentSession.TimelinePropertiesChanged += Session_TimelinePropertiesChanged;
@@ -488,7 +619,7 @@ internal sealed class MediaPlayerService : IDisposable
         await RefreshFromSessionAsync(session);
     }
 
-    private async Task RefreshFromSessionAsync(GlobalSystemMediaTransportControlsSession? session)
+    private async Task RefreshFromSessionAsync(WinRtSmtcInterop.SmtcSession? session)
     {
         if (_disposed) return;
 
@@ -501,9 +632,9 @@ internal sealed class MediaPlayerService : IDisposable
 
         try
         {
-            var playback = session.GetPlaybackInfo();
-            bool isPlaying = playback.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
-            double rate = playback.PlaybackRate ?? 1.0;
+            var (playbackStatus, playbackRate) = session.GetPlaybackInfo();
+            bool isPlaying = playbackStatus == SmtcPlaybackStatus.Playing;
+            double rate = playbackRate ?? 1.0;
             if (rate <= 0) rate = 1.0;
 
             var timeline = session.GetTimelineProperties();
@@ -545,16 +676,11 @@ internal sealed class MediaPlayerService : IDisposable
             }
 
             BitmapImage? thumb = null;
-            if (props?.Thumbnail != null)
+            if (props?.ThumbnailBytes is { Length: > 0 } thumbBytes)
             {
                 try
                 {
-                    using var ras = await props.Thumbnail.OpenReadAsync();
-                    using var stream = ras.AsStreamForRead();
-                    using var ms = new MemoryStream();
-                    await stream.CopyToAsync(ms);
-                    ms.Position = 0;
-
+                    using var ms = new MemoryStream(thumbBytes, writable: false);
                     var bmp = new BitmapImage();
                     bmp.BeginInit();
                     bmp.CacheOption = BitmapCacheOption.OnLoad;
@@ -609,11 +735,15 @@ internal sealed class MediaPlayerService : IDisposable
             _currentSession.MediaPropertiesChanged -= Session_MediaPropertiesChanged;
             _currentSession.PlaybackInfoChanged -= Session_PlaybackInfoChanged;
             _currentSession.TimelinePropertiesChanged -= Session_TimelinePropertiesChanged;
+            _currentSession.Dispose();
+            _currentSession = null;
         }
         if (_manager != null)
         {
             _manager.CurrentSessionChanged -= Manager_CurrentSessionChanged;
             _manager.SessionsChanged -= Manager_SessionsChanged;
+            _manager.Dispose();
+            _manager = null;
         }
         _syncLock.Dispose();
     }

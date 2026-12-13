@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -5,11 +6,13 @@ using AudioSwitch.AudioCore;
 
 namespace AudioSwitch;
 
-/// <summary>Inline synced-lyrics panel inside the Media card (on-demand, LRCLIB).</summary>
+/// <summary>Inline synced-lyrics panel inside the Media card (parallel LRCLIB + lyrics.ovh fallback).</summary>
 public partial class MainWindow
 {
     private readonly LyricsService _lyrics = new();
     private CancellationTokenSource? _lyricsCts;
+    private CancellationTokenSource? _lyricsPrewarmCts;
+    private string _lyricsPrewarmKey = string.Empty;
     private bool _lyricsOpen;
     private string _lyricsLoadedKey = string.Empty;
     private LyricsResult? _lyricsResult;
@@ -60,9 +63,45 @@ public partial class MainWindow
         SpringExpandedHeightToFit();
     }
 
+    private void MediaLyricsSearchBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_lastMedia.HasSession || string.IsNullOrWhiteSpace(_lastMedia.Title)) return;
+        try
+        {
+            string url = LyricsService.BuildWebSearchUrl(_lastMedia.Title, _lastMedia.Artist);
+            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+        }
+        catch { }
+    }
+
+    private void PrewarmLyricsIfOnMediaTab()
+    {
+        if (_lyricsOpen
+            || _state != IslandState.ExpandedDeck
+            || _activePage != IslandPage.Media
+            || !_lastMedia.HasSession
+            || string.IsNullOrWhiteSpace(_lastMedia.Title))
+        {
+            return;
+        }
+
+        string key = LyricsService.TrackKey(_lastMedia.Title, _lastMedia.Artist);
+        if (key == _lyricsPrewarmKey) return;
+        _lyricsPrewarmKey = key;
+
+        _lyricsPrewarmCts?.Cancel();
+        var cts = new CancellationTokenSource();
+        _lyricsPrewarmCts = cts;
+        _ = _lyrics.PrewarmAsync(_lastMedia.Title, _lastMedia.Artist, _lastMedia.Duration, cts.Token);
+    }
+
     private void OnLyricsMediaChanged(MediaSessionSnapshot snap)
     {
-        if (!_lyricsOpen) return;
+        if (!_lyricsOpen)
+        {
+            PrewarmLyricsIfOnMediaTab();
+            return;
+        }
 
         string key = snap.HasSession ? LyricsService.TrackKey(snap.Title, snap.Artist) : string.Empty;
         if (key != _lyricsLoadedKey)
@@ -80,14 +119,14 @@ public partial class MainWindow
         {
             _lyricsLoadedKey = string.Empty;
             _lyricsResult = null;
-            ShowLyricsMessage("Play a song to see its lyrics.");
+            ShowLyricsMessage("Play a song to see its lyrics.", showWebFallback: false);
             return;
         }
 
         string key = LyricsService.TrackKey(snap.Title, snap.Artist);
         _lyricsLoadedKey = key;
         _lyricsResult = null;
-        ShowLyricsMessage("Loading lyrics\u2026");
+        ShowLyricsMessage("Loading lyrics\u2026", showWebFallback: false);
 
         var cts = new CancellationTokenSource();
         _lyricsCts = cts;
@@ -105,7 +144,8 @@ public partial class MainWindow
             }
             else
             {
-                ShowLyricsMessage(result.Message);
+                bool allowWeb = !string.IsNullOrWhiteSpace(snap.Title);
+                ShowLyricsMessage(result.Message, showWebFallback: allowWeb);
             }
         }
         catch (OperationCanceledException)
@@ -116,13 +156,15 @@ public partial class MainWindow
         SpringExpandedHeightToFit();
     }
 
-    private void ShowLyricsMessage(string message)
+    private void ShowLyricsMessage(string message, bool showWebFallback)
     {
         MediaLyricsLines.Children.Clear();
         _lyricBlocks.Clear();
         _lyricsActiveIndex = -1;
+        MediaLyricsModeTag.Visibility = Visibility.Collapsed;
         MediaLyricsMessage.Text = message;
-        MediaLyricsMessage.Visibility = Visibility.Visible;
+        MediaLyricsSearchBtn.Visibility = showWebFallback ? Visibility.Visible : Visibility.Collapsed;
+        MediaLyricsStatusBox.Visibility = Visibility.Visible;
         MediaLyricsScroll.ScrollToVerticalOffset(0);
     }
 
@@ -131,7 +173,14 @@ public partial class MainWindow
         MediaLyricsLines.Children.Clear();
         _lyricBlocks.Clear();
         _lyricsActiveIndex = -1;
-        MediaLyricsMessage.Visibility = Visibility.Collapsed;
+        MediaLyricsStatusBox.Visibility = Visibility.Collapsed;
+        MediaLyricsSearchBtn.Visibility = Visibility.Collapsed;
+        MediaLyricsModeTag.Text = result.Synced
+            ? string.Empty
+            : string.IsNullOrWhiteSpace(result.Source)
+                ? "Unsynced lyrics \u00B7 scroll"
+                : $"Unsynced lyrics ({result.Source}) \u00B7 scroll";
+        MediaLyricsModeTag.Visibility = result.Synced ? Visibility.Collapsed : Visibility.Visible;
 
         var p = ThemeManager.Current;
         foreach (var line in result.Lines)

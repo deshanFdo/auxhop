@@ -9,8 +9,6 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using AudioSwitch.AudioCore;
-using Drawing = System.Drawing;
-using Forms = System.Windows.Forms;
 
 namespace AudioSwitch;
 
@@ -57,8 +55,7 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _telemetryTimer = new();
     private readonly DispatcherTimer _mediaProgressTimer = new();
     private readonly DispatcherTimer _pillVolumeHudTimer = new();
-    private Forms.NotifyIcon? _trayIcon;
-    private Drawing.Icon? _trayIconHandle;
+    private NativeTrayIcon? _trayIcon;
 
     private sealed class BtRingItem
     {
@@ -130,6 +127,33 @@ public partial class MainWindow : Window
 
     [DllImport("user32.dll")]
     private static extern bool UnhookWinEvent(IntPtr hWinEventHook);
+
+    private const uint MonitorDefaultToNearest = 2;
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetMonitorInfoW(IntPtr hMonitor, ref NativeMonitorInfo lpmi);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeRect
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct NativeMonitorInfo
+    {
+        public uint cbSize;
+        public NativeRect rcMonitor;
+        public NativeRect rcWork;
+        public uint dwFlags;
+    }
 
     private struct SpringValue
     {
@@ -343,10 +367,9 @@ public partial class MainWindow : Window
                 _trayIcon.Dispose();
                 _trayIcon = null;
             }
-            _trayIconHandle?.Dispose();
-            _trayIconHandle = null;
             _musicApp?.Dispose();
             _lyricsCts?.Cancel();
+            _lyricsPrewarmCts?.Cancel();
             _lyrics.Dispose();
             _updater.Dispose();
             _media.Dispose();
@@ -465,6 +488,7 @@ public partial class MainWindow : Window
 
     private void SetupTrayIcon()
     {
+        IntPtr hIcon = IntPtr.Zero;
         try
         {
             var res = System.Windows.Application.GetResourceStream(new Uri("pack://application:,,,/Assets/AudioSwitch.ico"));
@@ -472,7 +496,7 @@ public partial class MainWindow : Window
             {
                 using (res.Stream)
                 {
-                    _trayIconHandle = new Drawing.Icon(res.Stream);
+                    hIcon = NativeTrayIcon.CreateIconFromIcoStream(res.Stream);
                 }
             }
         }
@@ -481,63 +505,36 @@ public partial class MainWindow : Window
             // Fallback below
         }
 
-        var menu = new Forms.ContextMenuStrip
-        {
-            Renderer = new DarkTrayMenuRenderer(),
-            ShowImageMargin = false
-        };
+        TrayMenuEntry?[] entries =
+        [
+            new("Open Audio Island", () => Dispatcher.Invoke(ExpandIslandFromWake)),
+            new("Quick Swap (AUX <-> Bluetooth)", () => Dispatcher.Invoke(() => SwapButton_Click(this, new RoutedEventArgs()))),
+            null,
+            new("Collapse to Top Line", () => Dispatcher.Invoke(CollapseToThinLine)),
+            new("Recenter at Top", () => Dispatcher.Invoke(PositionTopCenter)),
+            null,
+            new("Uninstall AuxHop...", () => _ = Dispatcher.InvokeAsync(UninstallFromTrayAsync)),
+            new("Exit AuxHop", () => Dispatcher.Invoke(Close))
+        ];
 
-        var openItem = new Forms.ToolStripMenuItem("Open Audio Island");
-        openItem.Click += (_, _) => Dispatcher.Invoke(ExpandIslandFromWake);
-
-        var swapItem = new Forms.ToolStripMenuItem("Quick Swap (AUX <-> Bluetooth)");
-        swapItem.Click += (_, _) => Dispatcher.Invoke(() => SwapButton_Click(this, new RoutedEventArgs()));
-
-        var collapseItem = new Forms.ToolStripMenuItem("Collapse to Top Line");
-        collapseItem.Click += (_, _) => Dispatcher.Invoke(CollapseToThinLine);
-
-        var centerItem = new Forms.ToolStripMenuItem("Recenter at Top");
-        centerItem.Click += (_, _) => Dispatcher.Invoke(PositionTopCenter);
-
-        var uninstallItem = new Forms.ToolStripMenuItem("Uninstall AuxHop...");
-        uninstallItem.Click += (_, _) => _ = Dispatcher.InvokeAsync(UninstallFromTrayAsync);
-
-        var exitItem = new Forms.ToolStripMenuItem("Exit AuxHop");
-        exitItem.Click += (_, _) => Dispatcher.Invoke(Close);
-
-        menu.Items.Add(openItem);
-        menu.Items.Add(swapItem);
-        menu.Items.Add(new Forms.ToolStripSeparator());
-        menu.Items.Add(collapseItem);
-        menu.Items.Add(centerItem);
-        menu.Items.Add(new Forms.ToolStripSeparator());
-        menu.Items.Add(uninstallItem);
-        menu.Items.Add(exitItem);
-
-        _trayIcon = new Forms.NotifyIcon
-        {
-            Icon = _trayIconHandle ?? Drawing.SystemIcons.Application,
-            Text = "AuxHop",
-            Visible = true,
-            ContextMenuStrip = menu
-        };
-
-        _trayIcon.MouseClick += (_, args) =>
-        {
-            if (args.Button == Forms.MouseButtons.Left)
+        _trayIcon = new NativeTrayIcon(
+            hIcon,
+            ownsIcon: hIcon != IntPtr.Zero,
+            tooltip: "AuxHop",
+            menuEntries: entries,
+            onLeftClick: () => Dispatcher.Invoke(() =>
             {
-                Dispatcher.Invoke(() =>
+                if (_state == IslandState.ExpandedDeck)
                 {
-                    if (_state == IslandState.ExpandedDeck)
-                    {
-                        CollapseToThinLine();
-                    }
-                    else
-                    {
-                        ExpandIslandFromWake();
-                    }
-                });
-            }
+                    CollapseToThinLine();
+                }
+                else
+                {
+                    ExpandIslandFromWake();
+                }
+            }))
+        {
+            Visible = true
         };
     }
 
@@ -566,11 +563,10 @@ public partial class MainWindow : Window
     private void SnapToCurrentScreenTopCenter(bool animate)
     {
         var hwnd = new WindowInteropHelper(this).Handle;
-        var screen = hwnd != IntPtr.Zero
-            ? Forms.Screen.FromHandle(hwnd)
-            : Forms.Screen.PrimaryScreen;
+        IntPtr hMonitor = MonitorFromWindow(hwnd, MonitorDefaultToNearest);
+        var mi = new NativeMonitorInfo { cbSize = (uint)Marshal.SizeOf<NativeMonitorInfo>() };
 
-        if (screen == null)
+        if (hMonitor == IntPtr.Zero || !GetMonitorInfoW(hMonitor, ref mi))
         {
             PositionTopCenter();
             return;
@@ -580,14 +576,16 @@ public partial class MainWindow : Window
         double scaleX = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0;
         double scaleY = dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1.0;
 
-        if (screen.WorkingArea.Width <= 0 || screen.WorkingArea.Height <= 0)
+        int workW = mi.rcWork.Right - mi.rcWork.Left;
+        int workH = mi.rcWork.Bottom - mi.rcWork.Top;
+        if (workW <= 0 || workH <= 0)
         {
             PositionTopCenter();
             return;
         }
 
-        double targetLeft = (screen.WorkingArea.Left / scaleX) + ((screen.WorkingArea.Width / scaleX) - Width) / 2.0;
-        double targetTop = screen.WorkingArea.Top / scaleY;
+        double targetLeft = (mi.rcWork.Left / scaleX) + ((workW / scaleX) - Width) / 2.0;
+        double targetTop = mi.rcWork.Top / scaleY;
         if (double.IsNaN(targetLeft) || double.IsInfinity(targetLeft) || double.IsNaN(targetTop) || double.IsInfinity(targetTop))
         {
             PositionTopCenter();
@@ -847,6 +845,7 @@ public partial class MainWindow : Window
         double targetHeight = Math.Clamp(ExpandedDeckView.DesiredSize.Height + 6, 170, 520);
         UpdatePageIndicatorVisuals(animateSlide: false);
         UpdateSubTabIndicatorPosition(animate: false);
+        PrewarmLyricsIfOnMediaTab();
 
         double curH = double.IsNaN(IslandShell.Height) ? IslandShell.ActualHeight : IslandShell.Height;
         if (curH <= 0) curH = PillHeight;
@@ -1431,7 +1430,7 @@ public partial class MainWindow : Window
             string tip = _mirror.IsRunning
                 ? $"AuxHop • Mirroring {_multiSelectedIds.Count} | {micLabel}"
                 : $"AuxHop • {outLabel} | {micLabel}";
-            _trayIcon.Text = tip.Length > 63 ? tip[..63] : tip;
+            _trayIcon.UpdateTooltip(tip);
         }
     }
 
@@ -2350,6 +2349,7 @@ public partial class MainWindow : Window
 
         NavMediaBtn.Visibility = pages.Contains(IslandPage.Media) ? Visibility.Visible : Visibility.Collapsed;
         NavBatteryBtn.Visibility = pages.Contains(IslandPage.Battery) ? Visibility.Visible : Visibility.Collapsed;
+        PrewarmLyricsIfOnMediaTab();
 
         int cols = pages.Count;
         if (IslandSwitcherStrip.Child is Grid navGrid && navGrid.ColumnDefinitions.Count == 3)
@@ -3373,10 +3373,6 @@ public partial class MainWindow : Window
         RefreshAppRoutesPanel(reapplyPins: false);
         RefreshDevices();
         _ = RefreshTelemetryAsync();
-        if (_trayIcon?.ContextMenuStrip != null)
-        {
-            _trayIcon.ContextMenuStrip.Renderer = new DarkTrayMenuRenderer();
-        }
     }
 
     private void SyncAppearanceButtonsFromSettings()
@@ -3617,27 +3613,4 @@ public partial class MainWindow : Window
     }
 
     private void SetStatus(string text) => StatusBanner.Text = text;
-}
-
-internal sealed class DarkTrayMenuRenderer : Forms.ToolStripProfessionalRenderer
-{
-    public DarkTrayMenuRenderer() : base(new DarkTrayColorTable()) { }
-
-    protected override void OnRenderItemText(Forms.ToolStripItemTextRenderEventArgs e)
-    {
-        var c = ThemeManager.Current.TextPrimaryColor;
-        e.TextColor = Drawing.Color.FromArgb(c.R, c.G, c.B);
-        base.OnRenderItemText(e);
-    }
-}
-
-internal sealed class DarkTrayColorTable : Forms.ProfessionalColorTable
-{
-    private static Drawing.Color ToDrawing(Color c) => Drawing.Color.FromArgb(c.R, c.G, c.B);
-    public override Drawing.Color ToolStripDropDownBackground => ToDrawing(ThemeManager.Current.DeepWellColor);
-    public override Drawing.Color MenuBorder => ToDrawing(ThemeManager.Current.ChassisBorderColor);
-    public override Drawing.Color MenuItemSelected => ToDrawing(ThemeManager.Current.ControlHoverColor);
-    public override Drawing.Color MenuItemBorder => ToDrawing(ThemeManager.Current.AccentColor);
-    public override Drawing.Color SeparatorDark => ToDrawing(ThemeManager.Current.DividerColor);
-    public override Drawing.Color SeparatorLight => ToDrawing(ThemeManager.Current.DividerColor);
 }

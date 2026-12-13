@@ -1,6 +1,5 @@
 using System.Runtime.InteropServices;
 using System.Text;
-using Forms = System.Windows.Forms;
 
 namespace AudioSwitch.AudioCore;
 
@@ -49,12 +48,15 @@ internal sealed class SystemStatusService
 
     public SystemTelemetrySnapshot CaptureSnapshot(bool includeBluetoothBattery = true)
     {
-        var power = Forms.SystemInformation.PowerStatus;
-        bool hasBattery = (power.BatteryChargeStatus & Forms.BatteryChargeStatus.NoSystemBattery) == 0
-                          && power.BatteryLifePercent <= 1.0f
-                          && power.BatteryLifePercent >= 0f;
-        int batteryPct = hasBattery ? (int)Math.Round(power.BatteryLifePercent * 100f) : 0;
-        bool pluggedIn = power.PowerLineStatus == Forms.PowerLineStatus.Online;
+        bool hasBattery = false;
+        int batteryPct = 0;
+        bool pluggedIn = false;
+        if (GetSystemPowerStatus(out var power))
+        {
+            hasBattery = (power.BatteryFlag & 128) == 0 && power.BatteryLifePercent <= 100;
+            batteryPct = hasBattery ? power.BatteryLifePercent : 0;
+            pluggedIn = power.ACLineStatus == 1;
+        }
 
         int ramPct = GetMemoryLoadPercent();
         int cpuPct = SampleSystemCpuPercent();
@@ -351,6 +353,21 @@ internal sealed class SystemStatusService
 
     [DllImport("setupapi.dll", SetLastError = true)]
     private static extern bool SetupDiDestroyDeviceInfoList(IntPtr deviceInfoSet);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SystemPowerStatus
+    {
+        public byte ACLineStatus;
+        public byte BatteryFlag;
+        public byte BatteryLifePercent;
+        public byte SystemStatusFlag;
+        public uint BatteryLifeTime;
+        public uint BatteryFullLifeTime;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetSystemPowerStatus(out SystemPowerStatus lpSystemPowerStatus);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GlobalMemoryStatusEx(ref MemoryStatusEx lpBuffer);
