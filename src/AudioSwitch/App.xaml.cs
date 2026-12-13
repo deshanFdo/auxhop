@@ -172,6 +172,12 @@ public partial class App : System.Windows.Application
             }
             else
             {
+                if (!isDevBuildRun && !InstallerService.IsRunningFromInstallDir())
+                {
+                    InstallerService.EnsureDefaultShortcuts(createStartMenu: true, createDesktop: true);
+                    InstallerService.RepointShortcutsIfTargetMatches(Environment.ProcessPath, InstallerService.DefaultExePath);
+                }
+
                 try
                 {
                     using var client = new NamedPipeClientStream(".", WakePipeName, PipeDirection.Out);
@@ -193,18 +199,56 @@ public partial class App : System.Windows.Application
             }
         }
 
-        // If user launched a downloaded newer AuxHop-*.exe while an older installed edition (AuxHop/WaveDock/AudioSwitch) exists, auto-upgrade it.
-        if (!isDevBuildRun
-            && !InstallerService.IsRunningFromInstallDir()
-            && (hadInstalledEditionBeforeCleanup || InstallerService.HasAnyInstalledEdition()))
+        // If launched from outside the managed install directory (e.g., Downloads), automatically install/upgrade
+        // into LocalAppData, create Desktop & Start Menu shortcuts, and launch the installed copy directly.
+        if (!isDevBuildRun && !InstallerService.IsRunningFromInstallDir())
         {
-            Version? installedVer = preCleanupInstalledVer ?? InstallerService.GetInstalledVersion();
-            if (installedVer != null && installedVer < currentVersion)
+            bool installedExists = hadInstalledEditionBeforeCleanup || InstallerService.HasAnyInstalledEdition();
+            Version? installedVer = installedExists ? (preCleanupInstalledVer ?? InstallerService.GetInstalledVersion()) : null;
+
+            if (!installedExists || installedVer == null)
+            {
+                ReleaseInstanceMutexForHandoff();
+                try
+                {
+                    await InstallerService.InstallAsync(
+                        new InstallOptions(
+                            CreateStartMenuShortcut: true,
+                            CreateDesktopShortcut: true,
+                            LaunchOnStartup: true,
+                            LaunchAfterInstall: true));
+                    InstallerService.RepointShortcutsIfTargetMatches(Environment.ProcessPath, InstallerService.DefaultExePath);
+                    InstallerService.LaunchInstalledApp("--expand");
+                    Shutdown(0);
+                    return;
+                }
+                catch
+                {
+                    TryAcquireInstanceMutex(activeMutexName, out _instanceMutex);
+                }
+            }
+            else if (installedVer < currentVersion)
             {
                 ReleaseInstanceMutexForHandoff();
                 try
                 {
                     await InstallerService.ApplyUpdateAsync(Environment.ProcessPath, launchWithUpdatedBanner: true);
+                    Shutdown(0);
+                    return;
+                }
+                catch
+                {
+                    TryAcquireInstanceMutex(activeMutexName, out _instanceMutex);
+                }
+            }
+            else if (File.Exists(InstallerService.DefaultExePath))
+            {
+                InstallerService.EnsureDefaultShortcuts(createStartMenu: true, createDesktop: true);
+                InstallerService.RepointShortcutsIfTargetMatches(Environment.ProcessPath, InstallerService.DefaultExePath);
+                ReleaseInstanceMutexForHandoff();
+                try
+                {
+                    InstallerService.LaunchInstalledApp("--expand");
                     Shutdown(0);
                     return;
                 }
