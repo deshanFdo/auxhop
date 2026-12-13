@@ -51,7 +51,7 @@ internal sealed class LinuxMusicLauncherService
             }
 
             if (hideToTrayOnX11) HideWindowOnX11(kind);
-            return (false, $"{label} opened — pick a track if none was queued.");
+            return (false, $"{label} opened: pick a track if none was queued.");
         }
         finally
         {

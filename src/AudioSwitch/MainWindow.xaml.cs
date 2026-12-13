@@ -1813,7 +1813,7 @@ public partial class MainWindow : Window
 
         if (fallback == null && _selectedBtEndpoint is { IsUnplugged: true })
         {
-            SetStatus($"AUX off requested — connecting {_selectedBtEndpoint.ShortName}...");
+            SetStatus($"AUX off requested, connecting {_selectedBtEndpoint.ShortName}...");
             var btConn = await _router.TryConnectBluetoothAudioAsync(_selectedBtEndpoint.ShortName);
             RefreshDevices();
             if (btConn.Success) fallback = _btEndpoints.FirstOrDefault(b => b.IsActive);

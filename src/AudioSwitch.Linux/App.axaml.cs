@@ -68,7 +68,7 @@ public partial class App : Application
         _trayIcon = new TrayIcon
         {
             Icon = icon,
-            ToolTipText = "AuxHop — Dynamic Island for Linux",
+            ToolTipText = "AuxHop: Dynamic Island for Linux",
             Menu = menu,
             IsVisible = true
         };

@@ -104,7 +104,7 @@ public partial class App : System.Windows.Application
             var res = System.Windows.MessageBox.Show(
                 "AuxHop detected that its installed binary was modified outside the installer (SHA-256 / DPAPI seal mismatch).\n\n" +
                 "Continue launching anyway?",
-                "AuxHop — File Integrity Warning",
+                "AuxHop: File Integrity Warning",
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Warning);
             if (res != MessageBoxResult.Yes)
