@@ -1083,10 +1083,18 @@
                                             <!-- Inline Lyrics Sheet -->
                                             <Border x:Name="MediaLyricsPanel" Visibility="Collapsed" Margin="0,8,0,0" CornerRadius="5" Background="{DynamicResource BrushDeepWell}" BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1" Padding="8,6">
                                                 <Grid>
-                                                    <ScrollViewer x:Name="MediaLyricsScroll" MaxHeight="118" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled" CanContentScroll="False">
+                                                    <Grid.RowDefinitions>
+                                                        <RowDefinition Height="Auto"/>
+                                                        <RowDefinition Height="*"/>
+                                                    </Grid.RowDefinitions>
+                                                    <TextBlock x:Name="MediaLyricsModeTag" Grid.Row="0" Visibility="Collapsed" Text="Unsynced lyrics · scroll" FontSize="8.5" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextMuted}" HorizontalAlignment="Center" Margin="0,0,0,4"/>
+                                                    <ScrollViewer x:Name="MediaLyricsScroll" Grid.Row="1" MaxHeight="118" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled" CanContentScroll="False">
                                                         <StackPanel x:Name="MediaLyricsLines"/>
                                                     </ScrollViewer>
-                                                    <TextBlock x:Name="MediaLyricsMessage" Text="" FontSize="10.2" Foreground="{DynamicResource BrushTextMuted}" TextWrapping="Wrap" TextAlignment="Center" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="4,14"/>
+                                                    <StackPanel x:Name="MediaLyricsStatusBox" Grid.Row="1" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="4,12">
+                                                        <TextBlock x:Name="MediaLyricsMessage" Text="" FontSize="10.2" Foreground="{DynamicResource BrushTextMuted}" TextWrapping="Wrap" TextAlignment="Center"/>
+                                                        <Button x:Name="MediaLyricsSearchBtn" Visibility="Collapsed" Content="Search Web Lyrics ↗" Margin="0,8,0,0" Padding="10,4" FontSize="9.5" FontWeight="SemiBold" HorizontalAlignment="Center" Style="{StaticResource GlassActionButtonStyle}" Click="MediaLyricsSearchBtn_Click"/>
+                                                    </StackPanel>
                                                 </Grid>
                                             </Border>
                                         </StackPanel>

@@ -1,6 +1,4 @@
 using System.Runtime.InteropServices;
-using Windows.Devices.Enumeration;
-using Windows.Media.Audio;
 
 namespace AudioSwitch.AudioCore;
 
@@ -349,48 +347,8 @@ internal sealed class AudioRouterService : IMMNotificationClient, IDisposable
         }
     }
 
-    public async Task<(bool Success, string Message)> TryConnectBluetoothAudioAsync(string deviceNameHint)
-    {
-        try
-        {
-            var selector = AudioPlaybackConnection.GetDeviceSelector();
-            var devices = await DeviceInformation.FindAllAsync(selector);
-            if (devices.Count == 0)
-            {
-                return (false, "No Bluetooth audio sink devices found.");
-            }
-
-            DeviceInformation? match = devices.FirstOrDefault(d =>
-                !string.IsNullOrWhiteSpace(deviceNameHint) &&
-                (d.Name.Contains(deviceNameHint, StringComparison.OrdinalIgnoreCase) ||
-                 deviceNameHint.Contains(d.Name, StringComparison.OrdinalIgnoreCase)))
-                ?? devices.FirstOrDefault();
-
-            if (match == null)
-            {
-                return (false, "Matching Bluetooth device not found.");
-            }
-
-            using var connection = AudioPlaybackConnection.TryCreateFromId(match.Id);
-            if (connection == null)
-            {
-                return (false, $"Could not initialize audio connection for {match.Name}.");
-            }
-
-            await connection.StartAsync();
-            var result = await connection.OpenAsync();
-            if (result.Status == AudioPlaybackConnectionOpenResultStatus.Success)
-            {
-                return (true, $"Connected to {match.Name}.");
-            }
-
-            return (false, $"Could not connect to {match.Name} ({result.Status}). Make sure the headset is powered on.");
-        }
-        catch (Exception ex)
-        {
-            return (false, $"Bluetooth connect failed: {ex.Message}");
-        }
-    }
+    public Task<(bool Success, string Message)> TryConnectBluetoothAudioAsync(string deviceNameHint) =>
+        WinRtSmtcInterop.TryConnectBluetoothAudioAsync(deviceNameHint);
 
     private string? GetDefaultEndpointId(EDataFlow dataFlow, ERole role)
     {
