@@ -176,8 +176,8 @@ public partial class MainWindow
             if (upgradeInstalled)
             {
                 launchArgs = !string.IsNullOrWhiteSpace(currentExe) && !InstallerService.IsRunningFromInstallDir()
-                    ? $"--apply-update --cleanup-old \"{currentExe}\""
-                    : "--apply-update";
+                    ? $"--apply-update --updated --cleanup-old \"{currentExe}\""
+                    : "--apply-update --updated";
             }
             else
             {
@@ -194,19 +194,26 @@ public partial class MainWindow
                     catch { }
                 }
                 launchArgs = !string.IsNullOrWhiteSpace(currentExe)
-                    ? $"--cleanup-old \"{currentExe}\""
-                    : string.Empty;
+                    ? $"--updated --cleanup-old \"{currentExe}\""
+                    : "--updated";
             }
 
-            Process.Start(new ProcessStartInfo
+            // Release the single-instance mutex BEFORE launching the updated process so handoff never races.
+            (System.Windows.Application.Current as App)?.ReleaseInstanceMutexForHandoff();
+
+            var child = Process.Start(new ProcessStartInfo
             {
                 FileName = launchTarget,
                 Arguments = launchArgs,
                 UseShellExecute = false,
                 WorkingDirectory = Path.GetDirectoryName(launchTarget) ?? string.Empty
             });
+            if (child == null)
+            {
+                throw new InvalidOperationException("Failed to launch the updated AuxHop executable.");
+            }
 
-            await Task.Delay(500);
+            await Task.Delay(250);
             System.Windows.Application.Current.Shutdown();
         }
         catch (Exception ex)
@@ -217,14 +224,38 @@ public partial class MainWindow
             UpdatePillTitle.Text = "Update failed";
             string msg = ex is InvalidDataException
                 ? "Download didn't pass SHA-256 verification."
-                : "Couldn't download update. Check connection and retry.";
+                : "Couldn't launch update. Check connection and retry.";
             UpdatePillSub.Text = msg;
             CustomizeUpdateStatus.Text = msg;
             UpdateNowBtn.Content = "Retry";
+            UpdateNowBtn.Visibility = Visibility.Visible;
             UpdateNowBtn.IsEnabled = true;
             CheckUpdatesBtn.Content = "Retry";
             CheckUpdatesBtn.IsEnabled = true;
             SpringExpandedHeightToFit();
         }
+    }
+
+    internal async void ShowUpdatedConfirmationPill()
+    {
+        try
+        {
+            UpdatePillTitle.Text = $"Updated to v{UpdateService.CurrentVersion}";
+            UpdatePillSub.Text = "AuxHop is up to date and running.";
+            UpdateProgressTrack.Visibility = Visibility.Collapsed;
+            UpdateNowBtn.Visibility = Visibility.Collapsed;
+            UpdatePill.Visibility = Visibility.Visible;
+            SpringExpandedHeightToFit();
+
+            await Task.Delay(5000);
+
+            if (!_updateInstalling && _pendingUpdate == null)
+            {
+                UpdatePill.Visibility = Visibility.Collapsed;
+                UpdateNowBtn.Visibility = Visibility.Visible;
+                SpringExpandedHeightToFit();
+            }
+        }
+        catch { }
     }
 }

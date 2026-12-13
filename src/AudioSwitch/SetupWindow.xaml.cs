@@ -12,6 +12,7 @@ public partial class SetupWindow : Window
     {
         InitializeComponent();
         InstallPathText.Text = InstallerService.DefaultInstallDir;
+        SubtitleText.Text = $"HARDWARE AUDIO DOCK \u00B7 v{InstallerService.AppVersion} (WIN64)";
 
         if (InstallerService.IsAlreadyInstalled())
         {
