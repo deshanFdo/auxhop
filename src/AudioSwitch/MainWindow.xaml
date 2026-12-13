@@ -1080,6 +1080,24 @@
                                                         Click="MediaLyricsBtn_Click"/>
                                             </Grid>
 
+                                            <!-- Missing App / Launch Error Prompt Card -->
+                                            <Border x:Name="MediaMissingAppCard" Visibility="Collapsed" Margin="0,8,0,0" CornerRadius="5" Background="{DynamicResource BrushWell}" BorderBrush="{DynamicResource BrushAccent}" BorderThickness="1" Padding="8,7">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,8,0">
+                                                        <TextBlock x:Name="MediaMissingAppTitle" Text="Spotify isn't installed" FontSize="10.2" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextPrimary}"/>
+                                                        <TextBlock x:Name="MediaMissingAppBody" Text="Install Spotify and sign into your own account to play here." FontSize="9.2" Foreground="{DynamicResource BrushTextSecondary}" TextWrapping="Wrap" Margin="0,1.5,0,0"/>
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                                        <Button x:Name="MediaMissingAppActionBtn" Content="Download" Padding="8,3.5" FontSize="9.2" FontWeight="SemiBold" Margin="0,0,4,0" Style="{StaticResource GlassActionButtonStyle}" Click="MediaMissingAppActionBtn_Click"/>
+                                                        <Button x:Name="MediaMissingAppDismissBtn" Content="✕" ToolTip="Dismiss" Padding="6,3.5" FontSize="9.2" Style="{StaticResource GlassActionButtonStyle}" Click="MediaMissingAppDismissBtn_Click"/>
+                                                    </StackPanel>
+                                                </Grid>
+                                            </Border>
+
                                             <!-- Inline Lyrics Sheet -->
                                             <Border x:Name="MediaLyricsPanel" Visibility="Collapsed" Margin="0,8,0,0" CornerRadius="5" Background="{DynamicResource BrushDeepWell}" BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1" Padding="8,6">
                                                 <Grid>
