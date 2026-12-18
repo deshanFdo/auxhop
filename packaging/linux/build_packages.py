@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build AuxHop-linux-x64.tar.gz and auxhop_1.6.8_amd64.deb on Windows/Linux."""
+"""Build AuxHop-linux-x64.tar.gz and auxhop_1.6.9_amd64.deb on Windows/Linux."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import tarfile
 import time
 from pathlib import Path
 
-VERSION = "1.6.8"
+VERSION = "1.6.9"
 PACKAGE_NAME = "auxhop"
 ARCH = "amd64"
 

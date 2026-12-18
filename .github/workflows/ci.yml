@@ -24,9 +24,18 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "8.0.x"
+      - name: Verify Tmds.DBus.Protocol matches Avalonia 11.2.5
+        run: |
+          dotnet restore src/AudioSwitch.Linux/AudioSwitch.Linux.csproj
+          dotnet list src/AudioSwitch.Linux/AudioSwitch.Linux.csproj package --include-transitive | tee /tmp/linux-pkgs.txt
+          grep -Eq "Tmds\.DBus\.Protocol\s+0\.20\." /tmp/linux-pkgs.txt
       - name: Publish Linux x64
         run: dotnet publish src/AudioSwitch.Linux/AudioSwitch.Linux.csproj -c Release -r linux-x64 -o dist-linux
-      - name: Build .deb & .tar.gz and verify metadata
+      - name: Build .deb & .tar.gz and verify metadata & CLI
         run: |
           python3 packaging/linux/build_packages.py
           dpkg-deb -I dist-linux/auxhop_*_amd64.deb
+          chmod +x dist-linux/AuxHop
+          ./dist-linux/AuxHop --version
+          ./dist-linux/AuxHop --help
+          ./dist-linux/AuxHop --diag

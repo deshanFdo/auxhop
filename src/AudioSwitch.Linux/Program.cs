@@ -1,3 +1,4 @@
+using System.Reflection;
 using Avalonia;
 using AudioSwitch.Linux.LinuxCore;
 
@@ -5,9 +6,25 @@ namespace AudioSwitch.Linux;
 
 internal static class Program
 {
+    private static readonly string AppVersion = ResolveAppVersion();
+
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args.Any(a => a.Equals("--version", StringComparison.OrdinalIgnoreCase) ||
+                          a.Equals("-v", StringComparison.OrdinalIgnoreCase)))
+        {
+            Console.WriteLine($"AuxHop Linux v{AppVersion}");
+            return 0;
+        }
+
+        if (args.Any(a => a.Equals("--help", StringComparison.OrdinalIgnoreCase) ||
+                          a.Equals("-h", StringComparison.OrdinalIgnoreCase)))
+        {
+            PrintUsage();
+            return 0;
+        }
+
         if (args.Any(a => a.Equals("--diag", StringComparison.OrdinalIgnoreCase)))
         {
             RunDiagnostics();
@@ -44,9 +61,29 @@ internal static class Program
             .WithInterFont()
             .LogToTrace();
 
+    private static string ResolveAppVersion()
+    {
+        var v = typeof(Program).Assembly.GetName().Version;
+        if (v is { Major: > 0 })
+            return $"{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}";
+        return "1.6.9";
+    }
+
+    private static void PrintUsage()
+    {
+        Console.WriteLine($"AuxHop Linux v{AppVersion}");
+        Console.WriteLine("Usage: auxhop [option]");
+        Console.WriteLine("  (no args)    Launch the Dynamic Island UI and tray icon");
+        Console.WriteLine("  --diag       Print PipeWire/PulseAudio, Bluetooth battery & MPRIS diagnostics");
+        Console.WriteLine("  --install    Install user-local binary and desktop/autostart entries");
+        Console.WriteLine("  --uninstall  Remove user-local installation cleanly");
+        Console.WriteLine("  --version    Show version and exit");
+        Console.WriteLine("  --help       Show this help message and exit");
+    }
+
     private static void RunDiagnostics()
     {
-        Console.WriteLine($"AuxHop Linux v1.6.1 | Session={Environment.GetEnvironmentVariable("XDG_SESSION_TYPE") ?? "unknown"}");
+        Console.WriteLine($"AuxHop Linux v{AppVersion} | Session={Environment.GetEnvironmentVariable("XDG_SESSION_TYPE") ?? "unknown"}");
 
         var audio = new PipeWireAudioService();
         var sinks = audio.GetSinks();
