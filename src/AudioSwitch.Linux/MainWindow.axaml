@@ -337,6 +337,35 @@
                                 </Grid>
                             </Border>
 
+                            <Border x:Name="DisplaysBrightnessCard" IsVisible="False" CornerRadius="12" Background="#480E1422" BorderBrush="#24FFFFFF" BorderThickness="1" Padding="10,8">
+                                <StackPanel Spacing="6">
+                                    <Grid ColumnDefinitions="*,Auto">
+                                        <TextBlock Text="Screen Brightness" FontSize="11.2" FontWeight="SemiBold" Foreground="#CBD5E1" VerticalAlignment="Center"/>
+                                        <Button x:Name="RefreshDisplaysBtn" Grid.Column="1" Classes="glassBtn" Content="Refresh" FontSize="9.5" Click="RefreshDisplaysBtn_Click"/>
+                                    </Grid>
+                                    <TextBlock x:Name="NoDisplaysText" Text="No adjustable displays detected." FontSize="9.5" Foreground="#94A3B8" IsVisible="False"/>
+                                    <ScrollViewer MaxHeight="160" VerticalScrollBarVisibility="Auto">
+                                        <ItemsControl x:Name="DisplaysBrightnessList">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <StackPanel Spacing="2" Margin="0,0,0,6">
+                                                        <Grid ColumnDefinitions="*,Auto">
+                                                            <TextBlock Text="{Binding Name}" FontSize="10.5" FontWeight="SemiBold" Foreground="#F1F5F9" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                                            <TextBlock Grid.Column="1" Text="{Binding KindLabel}" FontSize="8.8" Foreground="#94A3B8" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                                                        </Grid>
+                                                        <Grid ColumnDefinitions="*,36" IsVisible="{Binding IsSupported}">
+                                                            <Slider Minimum="0" Maximum="100" Value="{Binding BrightnessPercent, Mode=OneWay}" Tag="{Binding Id}" ValueChanged="DisplayBrightnessSlider_ValueChanged"/>
+                                                            <TextBlock Grid.Column="1" Text="{Binding PercentText}" FontSize="10" Foreground="#CBD5E1" VerticalAlignment="Center" HorizontalAlignment="Right"/>
+                                                        </Grid>
+                                                        <TextBlock Text="{Binding UnsupportedReason}" FontSize="9.2" Foreground="#94A3B8" IsVisible="{Binding IsUnsupported}" TextTrimming="CharacterEllipsis"/>
+                                                    </StackPanel>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </ScrollViewer>
+                                </StackPanel>
+                            </Border>
+
                             <Border CornerRadius="12" Background="#480E1422" BorderBrush="#24FFFFFF" BorderThickness="1" Padding="10,8">
                                 <StackPanel Spacing="6">
                                     <Grid ColumnDefinitions="*,Auto">
@@ -363,7 +392,8 @@
                                     <CheckBox x:Name="AutoMuteCheck" IsChecked="True" Content="Auto-mute idle" FontSize="10" IsCheckedChanged="SettingsCheck_Changed"/>
                                     <CheckBox x:Name="HideMusicCheck" Grid.Column="1" IsChecked="True" Content="Hide music to tray" FontSize="10" IsCheckedChanged="SettingsCheck_Changed"/>
                                 </Grid>
-                                <TextBlock x:Name="StatusBanner" Text="AuxHop Linux v1.7.0" FontSize="9.5" Foreground="#93C5FD" TextTrimming="CharacterEllipsis"/>
+                                <CheckBox x:Name="ShowBrightnessCheck" IsChecked="False" Content="Screen brightness sliders (Battery tab)" FontSize="10" IsCheckedChanged="SettingsCheck_Changed"/>
+                                <TextBlock x:Name="StatusBanner" Text="AuxHop Linux v1.8.0" FontSize="9.5" Foreground="#93C5FD" TextTrimming="CharacterEllipsis"/>
                             </StackPanel>
                         </Border>
                     </StackPanel>

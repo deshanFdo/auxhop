@@ -6,9 +6,9 @@
 > Don't. AuxHop docks an iOS-inspired Dynamic Island at the top edge of your screen so you can switch AUX, Bluetooth headsets, speakers, and microphones in a single click, without touching a cable.
 
 - **Live Website & Download:** https://auxhop.vercel.app
-- **Windows Download (`v1.7.0`, Self-Contained):** https://auxhop.vercel.app/download
-- **Ubuntu / Debian `.deb` (`v1.7.0`, Self-Contained):** https://auxhop.vercel.app/download-deb
-- **Linux Generic `.tar.gz` (`v1.7.0`):** https://auxhop.vercel.app/download-linux
+- **Windows Download (`v1.8.0`, Self-Contained):** https://auxhop.vercel.app/download
+- **Ubuntu / Debian `.deb` (`v1.8.0`, Self-Contained):** https://auxhop.vercel.app/download-deb
+- **Linux Generic `.tar.gz` (`v1.8.0`):** https://auxhop.vercel.app/download-linux
 - **Architecture Deep Dive:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - **Feature Requests & Bug Reports:** Need a new feature or caught a bug? Let me know at [deshanfernando67@gmail.com](mailto:deshanfernando67@gmail.com?subject=AuxHop%20Feature%20Request%20or%20Bug) or [open an issue](https://github.com/deshanFdo/auxhop/issues).
 
@@ -29,8 +29,9 @@
   - Switch cleanly between **Spotify** and **YouTube Music** with strict single-player exclusivity (never plays both together), Chromium watch-history auto-resume, auto-launch on Play (with a guided install prompt if Spotify or YT Music isn't installed), Windows **Hidden Icons `^`** / Linux `MPRIS2`, and **in-app synced & web lyrics** (`Lyrics` button via parallel LRCLIB, NetEase LRC, `lyrics.ovh` + Deezer suggest, and Genius web extraction with an inline search bar inside the dock instead of opening a browser).
 - **One-Click Self-Updater, Auto Shortcuts & Zero-Leftover Uninstall**
   - First run automatically creates Desktop & Start Menu shortcuts on Windows; updates verify `SHA-256` against GitHub Releases and auto-launch the new version immediately after patching; and uninstalls cleanly anytime via Windows **Installed Apps**, `sudo apt purge auxhop`, or `--uninstall`.
-- **Connected-Only Bluetooth Battery Rings & System Stats**
+- **Connected-Only Bluetooth Battery Rings, Screen Brightness & System Stats**
   - Shows circular gauges strictly for actively connected Bluetooth headsets (`DEVPKEY_Device_IsConnected` + ContainerId matching on Windows; `org.bluez.Battery1` + UPower on Linux) alongside laptop battery, RAM, CPU, and clock.
+  - **Opt-In Per-Display Screen Brightness (Default OFF in Customize / Settings):** Turn on **Screen Brightness Sliders** to reveal per-screen hardware sliders inside Battery & System for built-in laptop panels (`root\wmi` / `/sys/class/backlight` + `brightnessctl`) and external monitors (`dxva2.dll` DDC/CI / `ddcutil` or X11 `xrandr`).
 
 ---
 
@@ -40,7 +41,7 @@ If you need a new feature, headset/app quirk fix, or caught a bug anywhere in Au
 
 - **Email:** [deshanfernando67@gmail.com](mailto:deshanfernando67@gmail.com?subject=AuxHop%20Feedback%20%2F%20Bug%20Report)
 - **GitHub Issues:** https://github.com/deshanFdo/auxhop/issues
-- *(Optional for device/battery bugs)* Run `.\AuxHop-1.7.0.exe --diag` (Windows) or `AuxHop --diag` (Linux) and paste the output in your email or issue.
+- *(Optional for device/battery bugs)* Run `.\AuxHop-1.8.0.exe --diag` (Windows) or `AuxHop --diag` (Linux) and paste the output in your email or issue.
 - **Note on Linux Support:** I work exclusively on Windows (`10/11`) and don't have a personal Linux machine to test every distro, PipeWire, or X11/Wayland environment directly. I built the dedicated `.deb` / `.tar.gz` Linux build specifically for Linux users, so if you catch any errors on Linux, please let me know!
 
 ---
@@ -61,7 +62,7 @@ If you need a new feature, headset/app quirk fix, or caught a bug anywhere in Au
 
 ```powershell
 dotnet publish src/AudioSwitch/AudioSwitch.csproj -c Release -r win-x64 -o dist
-.\dist\AuxHop-1.7.0.exe --diag
+.\dist\AuxHop-1.8.0.exe --diag
 ```
 
 ### Ubuntu / Debian Linux (`linux-x64`)
@@ -71,13 +72,13 @@ dotnet publish src/AudioSwitch.Linux/AudioSwitch.Linux.csproj -c Release -r linu
 python3 packaging/linux/build_packages.py
 
 # Install .deb or standalone tarball:
-sudo apt install ./dist-linux/auxhop_1.7.0_amd64.deb
+sudo apt install ./dist-linux/auxhop_1.8.0_amd64.deb
 ```
 
-### Artifact SHA-256 Checksums (`v1.7.0`)
+### Artifact SHA-256 Checksums (`v1.8.0`)
 
 ```text
-7112EA578897CD1F7C50D113B3476AC9C816B271AC7282DE356874B7886426E1  AuxHop-1.7.0.exe (Windows v1.7.0, 54.1 MB)
-E6B37752E37B5CB814C445183F043259F86B4285B9FD33B98E7ED50B9536282F  auxhop_1.7.0_amd64.deb (Linux v1.7.0, 36.3 MB)
-CE80FDAA8982E7CF2FD4805D0CEF8110C3BFED9797051DABB1602551703827BB  AuxHop-linux-x64.tar.gz (Linux v1.7.0, 36.3 MB)
+5F923A0027685CBD2153201651673D194B5C4F1FFAAF26A420FBD66F35F88DF6  AuxHop-1.8.0.exe (Windows v1.8.0, 54.1 MB)
+0174A169C5B891412640B9248AFC43923A4D1A3D529698CC6D46D982B582FE84  auxhop_1.8.0_amd64.deb (Linux v1.8.0, 36.3 MB)
+AAA3FF4625B7EDFBBD821A5360225EC89840EB140B63593B27076B2C9C31B607  AuxHop-linux-x64.tar.gz (Linux v1.8.0, 36.3 MB)
 ```

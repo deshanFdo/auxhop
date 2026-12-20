@@ -432,6 +432,16 @@ public partial class App : System.Windows.Application
                 $"  {app.DisplayName} ({app.ProcessName}.exe) | PIDs={app.ProcessIds.Count} | Active={app.IsAudioActive} | RoutedOut={app.RoutedRenderEndpointId ?? "Default"} | RoutedMic={app.RoutedCaptureEndpointId ?? "Default"}");
         }
 
+        using var dispSvc = new DisplayBrightnessService();
+        var displays = dispSvc.GetDisplays();
+        Console.WriteLine($"Detected {displays.Count} displays for brightness control:");
+        foreach (var d in displays)
+        {
+            string typeTag = d.IsInternal ? "Built-in" : "External";
+            string status = d.IsSupported ? $"{d.BrightnessPercent}%" : $"Unsupported ({d.UnsupportedReason ?? "unknown"})";
+            Console.WriteLine($"  [{typeTag}] {d.Name} ({d.Id}) | {status}");
+        }
+
         Console.Out.Flush();
     }
 

@@ -34,6 +34,7 @@ internal sealed class IslandSettings
     public bool ShowLaptopBattery { get; set; } = true;
     public bool ShowBluetoothBatteries { get; set; } = true;
     public bool ShowSystemStats { get; set; } = true;
+    public bool ShowScreenBrightness { get; set; } = false;
     public bool ShowSpeakersCard { get; set; } = true;
     public bool ShowMultiOutput { get; set; } = true;
     public bool ShowPillEqualizer { get; set; } = true;

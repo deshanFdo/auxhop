@@ -26,6 +26,7 @@ internal sealed class LinuxSettings
 
     public bool ShowMediaPlayer { get; set; } = true;
     public bool ShowBatteryPage { get; set; } = true;
+    public bool ShowScreenBrightness { get; set; } = false;
     public bool MuteInactiveDevices { get; set; } = true;
     public bool HideMusicToTray { get; set; } = true;
     public bool UseYouTubeMusicDefault { get; set; } = false;
