@@ -1,16 +1,16 @@
 # AuxHop: Dynamic Island Audio & Media Control for Windows & Linux
 
-[![CI](https://github.com/deshanFdo/bluetooth-AUX/actions/workflows/ci.yml/badge.svg)](https://github.com/deshanFdo/bluetooth-AUX/actions/workflows/ci.yml)
+[![CI](https://github.com/deshanFdo/auxhop/actions/workflows/ci.yml/badge.svg)](https://github.com/deshanFdo/auxhop/actions/workflows/ci.yml)
 
 > **Still unplugging your 3.5mm AUX cable just to hear an already-connected Bluetooth headset?**  
 > Don't. AuxHop docks an iOS-inspired Dynamic Island at the top edge of your screen so you can switch AUX, Bluetooth headsets, speakers, and microphones in a single click, without touching a cable.
 
-- **Live Website & Download:** https://audio-switch.vercel.app
-- **Windows Download (`v1.6.9`, Self-Contained):** https://audio-switch.vercel.app/download
-- **Ubuntu / Debian `.deb` (`v1.6.9`, Self-Contained):** https://audio-switch.vercel.app/download-deb
-- **Linux Generic `.tar.gz` (`v1.6.9`):** https://audio-switch.vercel.app/download-linux
+- **Live Website & Download:** https://auxhop.vercel.app
+- **Windows Download (`v1.7.0`, Self-Contained):** https://auxhop.vercel.app/download
+- **Ubuntu / Debian `.deb` (`v1.7.0`, Self-Contained):** https://auxhop.vercel.app/download-deb
+- **Linux Generic `.tar.gz` (`v1.7.0`):** https://auxhop.vercel.app/download-linux
 - **Architecture Deep Dive:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
-- **Feature Requests & Bug Reports:** Need a new feature or caught a bug? Let me know at [deshanfernando67@gmail.com](mailto:deshanfernando67@gmail.com?subject=AuxHop%20Feature%20Request%20or%20Bug) or [open an issue](https://github.com/deshanFdo/bluetooth-AUX/issues).
+- **Feature Requests & Bug Reports:** Need a new feature or caught a bug? Let me know at [deshanfernando67@gmail.com](mailto:deshanfernando67@gmail.com?subject=AuxHop%20Feature%20Request%20or%20Bug) or [open an issue](https://github.com/deshanFdo/auxhop/issues).
 
 ---
 
@@ -19,16 +19,16 @@
 - **3-Stage Tactile Top-Edge Dock + Audio-Reactive Resting Bar**
   - **Rest (`~0%` idle CPU when paused):** Top-edge bar adopts your active song's album-art dominant color and expands outward from center toward both sides in sync with live audio peaks (`IAudioMeterInformation`), parking at `~0%` CPU the instant playback pauses.
   - **Hover (`308×36 px` matte telemetry bar):** Clean `#0D0D0E` hardware strip showing active route glyph, single vermilion `#FF4D29` status indicator, monochrome EQ bars, mini battery gauges, or active track progress.
-  - **Click / Slide (`348 px` machined rack dock):** Unified `1px` rack-divided layout (no glassy gradients or nested floating boxes) to switch cleanly between **Audio** (`Outputs`, `Microphones`, `Apps`), **Media (Spotify / YT Music)**, and **Power & System**.
+  - **Click / Slide (`348 px` machined rack dock):** Unified `1px` rack-divided layout with a **Quick Swap** header button, **Lock** pin toggle, and drag-to-reposition / edge anchor presets (`Center`, `Left`, `Right`, `Bottom`) on Linux (plus Wayland/X11 compositor IPC via `wmctrl`/`xdotool`/`swaymsg`/`hyprctl`) to switch cleanly between **Audio** (`Outputs`, `Microphones`, `Apps`), **Media (Spotify / YT Music)**, and **Power & System**.
 - **Customizable Surface Themes & Signal Accents (`Customize ⚙`):** Switch live between **Matte Obsidian**, **Pure OLED**, **Warm Braun (Light)**, and **Graphite Studio** finishes with **Vermilion**, **Phosphor Green**, **Amber**, **Cobalt**, or **Monochrome** accents across the dock, setup UI, and tray menu.
 - **Zero-Unplug Output & Microphone Switching**
   - Sub-millisecond playback and capture switching between **3.5mm AUX Wired Headphones**, **Bluetooth Headsets**, and **Laptop Speakers** (`IPolicyConfig` Core Audio COM on Windows; PipeWire/PulseAudio `pactl` on Linux) with optional idle-device auto-mute and per-device gain sliders.
 - **Per-App Split Audio (`Apps` tab):** Play songs through wired AUX while Discord calls stay on your Bluetooth headset and microphone simultaneously (`AudioPolicyConfig` across child PIDs on Windows; `sink-inputs` / `source-outputs` routing on Linux).
 - **Multi-Output Mirroring with Sync Delay (`0–350 ms`):** Mirror primary playback simultaneously to AUX and Bluetooth via user-mode WASAPI loopback FIFO or PipeWire `module-loopback` (`170 ms` default delay compensation).
 - **Single-Player Media Switcher, Synced Lyrics & Hidden Tray**
-  - Switch cleanly between **Spotify** and **YouTube Music** with strict single-player exclusivity (never plays both together), Chromium watch-history auto-resume, auto-launch on Play, Windows **Hidden Icons `^`** / Linux `MPRIS2`, and **in-app synced & web lyrics** (`Lyrics` button via parallel LRCLIB, NetEase LRC, `lyrics.ovh` + Deezer suggest, and Genius web extraction with an inline search bar instead of opening a browser).
-- **One-Click Self-Updater & Zero-Leftover Uninstall**
-  - Checks GitHub Releases automatically (every 6h) or manually from **Customize (`⚙`) → Check**, verifies `SHA-256` before updating in-place, and uninstalls cleanly anytime via Windows **Installed Apps**, `sudo apt purge auxhop`, or `--uninstall`.
+  - Switch cleanly between **Spotify** and **YouTube Music** with strict single-player exclusivity (never plays both together), Chromium watch-history auto-resume, auto-launch on Play (with a guided install prompt if Spotify or YT Music isn't installed), Windows **Hidden Icons `^`** / Linux `MPRIS2`, and **in-app synced & web lyrics** (`Lyrics` button via parallel LRCLIB, NetEase LRC, `lyrics.ovh` + Deezer suggest, and Genius web extraction with an inline search bar inside the dock instead of opening a browser).
+- **One-Click Self-Updater, Auto Shortcuts & Zero-Leftover Uninstall**
+  - First run automatically creates Desktop & Start Menu shortcuts on Windows; updates verify `SHA-256` against GitHub Releases and auto-launch the new version immediately after patching; and uninstalls cleanly anytime via Windows **Installed Apps**, `sudo apt purge auxhop`, or `--uninstall`.
 - **Connected-Only Bluetooth Battery Rings & System Stats**
   - Shows circular gauges strictly for actively connected Bluetooth headsets (`DEVPKEY_Device_IsConnected` + ContainerId matching on Windows; `org.bluez.Battery1` + UPower on Linux) alongside laptop battery, RAM, CPU, and clock.
 
@@ -39,8 +39,8 @@
 If you need a new feature, headset/app quirk fix, or caught a bug anywhere in AuxHop, let me know:
 
 - **Email:** [deshanfernando67@gmail.com](mailto:deshanfernando67@gmail.com?subject=AuxHop%20Feedback%20%2F%20Bug%20Report)
-- **GitHub Issues:** https://github.com/deshanFdo/bluetooth-AUX/issues
-- *(Optional for device/battery bugs)* Run `.\AuxHop-1.6.9.exe --diag` (Windows) or `AuxHop --diag` (Linux) and paste the output in your email or issue.
+- **GitHub Issues:** https://github.com/deshanFdo/auxhop/issues
+- *(Optional for device/battery bugs)* Run `.\AuxHop-1.7.0.exe --diag` (Windows) or `AuxHop --diag` (Linux) and paste the output in your email or issue.
 - **Note on Linux Support:** I work exclusively on Windows (`10/11`) and don't have a personal Linux machine to test every distro, PipeWire, or X11/Wayland environment directly. I built the dedicated `.deb` / `.tar.gz` Linux build specifically for Linux users, so if you catch any errors on Linux, please let me know!
 
 ---
@@ -61,7 +61,7 @@ If you need a new feature, headset/app quirk fix, or caught a bug anywhere in Au
 
 ```powershell
 dotnet publish src/AudioSwitch/AudioSwitch.csproj -c Release -r win-x64 -o dist
-.\dist\AuxHop-1.6.9.exe --diag
+.\dist\AuxHop-1.7.0.exe --diag
 ```
 
 ### Ubuntu / Debian Linux (`linux-x64`)
@@ -71,13 +71,13 @@ dotnet publish src/AudioSwitch.Linux/AudioSwitch.Linux.csproj -c Release -r linu
 python3 packaging/linux/build_packages.py
 
 # Install .deb or standalone tarball:
-sudo apt install ./dist-linux/auxhop_1.6.9_amd64.deb
+sudo apt install ./dist-linux/auxhop_1.7.0_amd64.deb
 ```
 
-### Artifact SHA-256 Checksums (`v1.6.9`)
+### Artifact SHA-256 Checksums (`v1.7.0`)
 
 ```text
-5255880C23FAB014059E3EB981EBC5EFD454C4D4E2DEB807AA708716943C1192  AuxHop-1.6.9.exe (Windows v1.6.9, 54.1 MB)
-395CDEB203B5B6CCFE6D9CA754B2A31A81DFF333850B945D42EBF99B12B3D26B  auxhop_1.6.9_amd64.deb (Linux v1.6.9, 36.3 MB)
-095C4D5FD6C8787F8F71065711AB4090902D7F745142460B47F1FE45BB6FCEB9  AuxHop-linux-x64.tar.gz (Linux v1.6.9, 36.3 MB)
+7112EA578897CD1F7C50D113B3476AC9C816B271AC7282DE356874B7886426E1  AuxHop-1.7.0.exe (Windows v1.7.0, 54.1 MB)
+E6B37752E37B5CB814C445183F043259F86B4285B9FD33B98E7ED50B9536282F  auxhop_1.7.0_amd64.deb (Linux v1.7.0, 36.3 MB)
+CE80FDAA8982E7CF2FD4805D0CEF8110C3BFED9797051DABB1602551703827BB  AuxHop-linux-x64.tar.gz (Linux v1.7.0, 36.3 MB)
 ```

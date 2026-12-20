@@ -4,6 +4,7 @@
         Title="AuxHop"
         Width="376"
         SizeToContent="Height"
+        WindowStartupLocation="Manual"
         SystemDecorations="None"
         TransparencyLevelHint="Transparent"
         Background="Transparent"
@@ -96,14 +97,17 @@
                         BorderThickness="1"
                         Padding="12,10">
                     <StackPanel Spacing="8">
-                        <!-- Header -->
-                        <Grid ColumnDefinitions="*,Auto,Auto">
+                        <!-- Header (drag anywhere here to reposition) -->
+                        <Grid ColumnDefinitions="*,Auto,Auto"
+                              Background="#01000000"
+                              Cursor="SizeAll"
+                              PointerPressed="HeaderDrag_PointerPressed">
                             <StackPanel VerticalAlignment="Center">
                                 <TextBlock Text="AuxHop" FontSize="13.5" FontWeight="Bold" Foreground="#F8FAFC"/>
-                                <TextBlock x:Name="HeaderSubText" Text="PipeWire • Dynamic Island" FontSize="10" Foreground="#94A3B8" TextTrimming="CharacterEllipsis"/>
+                                <TextBlock x:Name="HeaderSubText" Text="PipeWire • Dynamic Island (drag to move)" FontSize="10" Foreground="#94A3B8" TextTrimming="CharacterEllipsis"/>
                             </StackPanel>
-                            <Button Grid.Column="1" Classes="glassBtn" Content="Swap ⇄" Margin="0,0,6,0" Click="SwapBtn_Click"/>
-                            <Button Grid.Column="2" Classes="glassBtn" Content="⌃" Width="28" HorizontalContentAlignment="Center" Click="CollapseBtn_Click"/>
+                            <Button Grid.Column="1" Classes="glassBtn" Content="Swap ⇄" Margin="0,0,6,0" Cursor="Hand" Click="SwapBtn_Click"/>
+                            <Button Grid.Column="2" Classes="glassBtn" Content="⌃" Width="28" HorizontalContentAlignment="Center" Cursor="Hand" Click="CollapseBtn_Click"/>
                         </Grid>
 
                         <!-- Main 3 Islands Strip -->
@@ -333,6 +337,22 @@
                                 </Grid>
                             </Border>
 
+                            <Border CornerRadius="12" Background="#480E1422" BorderBrush="#24FFFFFF" BorderThickness="1" Padding="10,8">
+                                <StackPanel Spacing="6">
+                                    <Grid ColumnDefinitions="*,Auto">
+                                        <TextBlock Text="Island Position" FontSize="11.2" FontWeight="SemiBold" Foreground="#CBD5E1"/>
+                                        <TextBlock x:Name="AnchorHintText" Grid.Column="1" Text="Top Center" FontSize="9.5" Foreground="#60A5FA" VerticalAlignment="Center"/>
+                                    </Grid>
+                                    <Grid ColumnDefinitions="*,*,*,*">
+                                        <Button x:Name="AnchorTopCenterBtn" Grid.Column="0" Classes="glassBtn" Content="Center" Margin="0,0,4,0" HorizontalContentAlignment="Center" FontSize="10" Click="AnchorTopCenterBtn_Click"/>
+                                        <Button x:Name="AnchorTopLeftBtn" Grid.Column="1" Classes="glassBtn" Content="Left" Margin="0,0,4,0" HorizontalContentAlignment="Center" FontSize="10" Click="AnchorTopLeftBtn_Click"/>
+                                        <Button x:Name="AnchorTopRightBtn" Grid.Column="2" Classes="glassBtn" Content="Right" Margin="0,0,4,0" HorizontalContentAlignment="Center" FontSize="10" Click="AnchorTopRightBtn_Click"/>
+                                        <Button x:Name="AnchorBottomBtn" Grid.Column="3" Classes="glassBtn" Content="Bottom" HorizontalContentAlignment="Center" FontSize="10" Click="AnchorBottomBtn_Click"/>
+                                    </Grid>
+                                    <TextBlock Text="Tip: drag the top header bar to place anywhere." FontSize="9.2" Foreground="#94A3B8"/>
+                                </StackPanel>
+                            </Border>
+
                             <Button Classes="glassBtn" Background="#33991B1B" BorderBrush="#55EF4444" Foreground="#FCA5A5" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Content="Uninstall AuxHop..." Click="UninstallBtn_Click"/>
                         </StackPanel>
 
@@ -343,7 +363,7 @@
                                     <CheckBox x:Name="AutoMuteCheck" IsChecked="True" Content="Auto-mute idle" FontSize="10" IsCheckedChanged="SettingsCheck_Changed"/>
                                     <CheckBox x:Name="HideMusicCheck" Grid.Column="1" IsChecked="True" Content="Hide music to tray" FontSize="10" IsCheckedChanged="SettingsCheck_Changed"/>
                                 </Grid>
-                                <TextBlock x:Name="StatusBanner" Text="AuxHop Linux v1.6.1" FontSize="9.5" Foreground="#93C5FD" TextTrimming="CharacterEllipsis"/>
+                                <TextBlock x:Name="StatusBanner" Text="AuxHop Linux v1.7.0" FontSize="9.5" Foreground="#93C5FD" TextTrimming="CharacterEllipsis"/>
                             </StackPanel>
                         </Border>
                     </StackPanel>

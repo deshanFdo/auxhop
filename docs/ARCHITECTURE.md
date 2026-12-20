@@ -19,8 +19,8 @@ AuxHop solves desktop audio switching without kernel drivers or virtual audio ca
 | Audio Routing Core      |   | Media, Lyrics & Telemetry Core      |
 | - IPolicyConfig COM     |   | - Windows SMTC / Linux MPRIS2       |
 | - AudioPolicyConfig PID |   | - Chromium History auto-resume      |
-| - WASAPI Loopback FIFO  |   | - LRCLIB on-demand synced lyrics    |
-| - PipeWire pactl (Linux)|   | - PnP / BlueZ Battery1 gauges       |
+| - WASAPI Loopback FIFO  |   | - Multi-source & Genius lyrics bar  |
+| - PipeWire pactl (Linux)|   | - PnP / BlueZ Battery1 & placement  |
 +-------------------------+   +-------------------------------------+
 ```
 
@@ -36,16 +36,17 @@ AuxHop solves desktop audio switching without kernel drivers or virtual audio ca
    - Routes specific apps (Spotify, Chrome, Brave, Edge) onto 3.5mm AUX while pinning communication apps (Discord, Teams, Zoom) and headset mics to Bluetooth using `Windows.Media.Internal.AudioPolicyConfig` propagated across child PID trees on Windows, or `pactl move-sink-input` / `move-source-output` on Linux.
 
 3. **Multi-Output Mirroring (`AudioMirrorService`)**:
-   - Captures primary playback via user-mode `WASAPI` loopback (`AUDCLNT_STREAMFLAGS_LOOPBACK`) and pushes samples through a `0–350 ms` ring-buffered FIFO delay compensator (`170 ms` default) so wired AUX speakers wait to align with Bluetooth A2DP latency. Linux creates `module-loopback` instances with matching `latency_msec`.
+   - Captures primary playback via user-mode `WASAPI` loopback (`AUDCLNT_STREAMFLAGS_LOOPBACK`) and pushes samples through a `0-350 ms` ring-buffered FIFO delay compensator (`170 ms` default) so wired AUX speakers wait to align with Bluetooth A2DP latency. Linux creates `module-loopback` instances with matching `latency_msec`.
 
-4. **Single-Player Media Handoff, Lyrics & Hidden Tray (`MusicAppControllerService`, `MediaPlayerService`, `LyricsService`)**:
+4. **Single-Player Media Handoff, Multi-Source Lyrics & Missing-Player Guard (`MusicAppControllerService`, `MediaPlayerService`, `LyricsService`)**:
    - Provider switching enforces mutual exclusivity using targeted SMTC session commands + a 9-second post-switch pause guard (eliminating `WM_APPCOMMAND` shell broadcasting that wakes idle players).
-   - YouTube Music auto-resumes from recent Chromium SQLite `History` (`winsqlite3.dll`) via `--app=https://music.youtube.com/watch?v=...` and UI Automation fallback, tucking windows cleanly off the taskbar via `ITaskbarList.DeleteTab`.
-   - Clicking `Lyrics` fetches `[mm:ss.xx]` synced LRC lines on demand from keyless `lrclib.net` and highlights lines against estimated SMTC timeline position.
+   - YouTube Music auto-resumes from recent Chromium SQLite `History` (`winsqlite3.dll`) via `--app=https://music.youtube.com/watch?v=...` and UI Automation fallback, tucking windows cleanly off the taskbar via `ITaskbarList.DeleteTab`. If Spotify or YouTube Music is not installed locally, AuxHop displays a clear in-app install prompt instead of failing silently.
+   - Clicking `Lyrics` queries LRCLIB, NetEase LRC, `lyrics.ovh` + Deezer suggest, and Genius web extraction with an inline search bar directly inside the dock so missing or mismatched tracks can be searched without opening a browser.
 
-5. **Audio-Reactive Resting Glow & ~0% Idle CPU (`MainWindow.ThinLine.cs`)**:
+5. **Multi-DE Top-Edge Anchoring & Drag Repositioning (`LinuxWindowPlacementService`, `MainWindow.ThinLine.cs`)**:
+   - On Linux, `WindowStartupLocation="Manual"`, pre-show placement (`PrepareInitialPlacement`), `SizeChanged` re-anchoring, compositor IPC (`wmctrl`, `xdotool`, `swaymsg`, `hyprctl`), header drag-to-move (`BeginMoveDrag`), and saved edge presets (`TopCenter`, `TopLeft`, `TopRight`, `BottomCenter`, `Custom`) keep the Dynamic Island properly anchored across GNOME, KDE, XFCE, Sway, and Hyprland instead of spawning in center-screen.
    - When resting in `ThinLine` while music plays, `AlbumColorExtractor` extracts the dominant saturated hue from the active album artwork (`24`-bucket weighted HSV histogram) and `BackgroundPeakSampler` (`IAudioMeterInformation.GetPeakValue`) scales the center-origin beam outward toward both left and right sides in sync with live sound.
    - The moment audio pauses, playback stops, or reduced motion is active, `_peakSampler` parks on a `ManualResetEventSlim`, all timers stop, and CPU returns to ~0%.
 
 6. **In-App Updater (`UpdateService` / `InstallerService`)**:
-   - Checks `api.github.com/repos/deshanFdo/bluetooth-AUX/releases/latest` once at startup (throttled every 6 hours) or manually from **Customize (`⚙`) -> Check**. Downloads over pinned HTTPS GitHub hosts, verifies exact byte length + `SHA-256`, upgrades in-place via `--apply-update`, and restarts cleanly.
+   - Checks `api.github.com/repos/deshanFdo/auxhop/releases/latest` once at startup (throttled every 6 hours) or manually from **Customize (`⚙`) -> Check**. Downloads over pinned HTTPS GitHub hosts, verifies exact byte length + `SHA-256`, upgrades in-place via `--apply-update` with automatic relaunch, and registers Desktop + Start Menu shortcuts on first run.

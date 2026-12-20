@@ -6,7 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>AuxHop</AssemblyName>
     <RootNamespace>AudioSwitch.Linux</RootNamespace>
-    <Version>1.6.9</Version>
+    <Version>1.7.0</Version>
     <Authors>Deshan Fernando</Authors>
     <Description>iOS-style Dynamic Island Audio Switcher, Split Audio Router, Spotify/YouTube Music Controller &amp; Battery Monitor for Ubuntu / Debian Linux.</Description>
     <PublishSingleFile>true</PublishSingleFile>

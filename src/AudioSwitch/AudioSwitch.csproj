@@ -9,11 +9,11 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AssemblyName>AuxHop</AssemblyName>
     <RootNamespace>AudioSwitch</RootNamespace>
-    <Version>1.6.9</Version>
+    <Version>1.7.0</Version>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
     <DebugSymbols Condition="'$(Configuration)' == 'Release'">false</DebugSymbols>
-    <ApplicationIcon>Assets\AudioSwitch.ico</ApplicationIcon>
+    <ApplicationIcon>Assets\AuxHop.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <NoWarn>WFAC010</NoWarn>
     <PublishSingleFile>true</PublishSingleFile>
@@ -24,7 +24,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Resource Include="Assets\AudioSwitch.ico" />
+    <Resource Include="Assets\AuxHop.ico" />
   </ItemGroup>
 
   <Target Name="ExcludeDebugBinariesFromPublish" AfterTargets="_HandleFileConflictsForPublish" BeforeTargets="_ComputeFilesToBundle">

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build AuxHop-linux-x64.tar.gz and auxhop_1.6.9_amd64.deb on Windows/Linux."""
+"""Build AuxHop-linux-x64.tar.gz and auxhop_1.7.0_amd64.deb on Windows/Linux."""
 
 from __future__ import annotations
 
@@ -11,14 +11,14 @@ import tarfile
 import time
 from pathlib import Path
 
-VERSION = "1.6.9"
+VERSION = "1.7.0"
 PACKAGE_NAME = "auxhop"
 ARCH = "amd64"
 
 ROOT = Path(__file__).resolve().parents[2]
 DIST_DIR = ROOT / "dist-linux"
 BIN_PATH = DIST_DIR / "AuxHop"
-ICON_PATH = ROOT / "src" / "AudioSwitch.Linux" / "Assets" / "AudioSwitch.ico"
+ICON_PATH = ROOT / "src" / "AudioSwitch.Linux" / "Assets" / "AuxHop.ico"
 INSTALL_SH = Path(__file__).resolve().parent / "install.sh"
 UNINSTALL_SH = Path(__file__).resolve().parent / "uninstall.sh"
 
@@ -149,7 +149,7 @@ def build_deb(binary_bytes: bytes, icon_bytes: bytes, mtime: int) -> None:
         f"Conflicts: wavedock, audioswitch\n"
         f"Installed-Size: {installed_kb}\n"
         f"Maintainer: Deshan Fernando <deshan@users.noreply.github.com>\n"
-        f"Homepage: https://audio-switch.vercel.app\n"
+        f"Homepage: https://auxhop.vercel.app\n"
         f"Depends: libfontconfig1, libx11-6, libice6, libsm6, pulseaudio-utils, libglib2.0-bin\n"
         f"Recommends: pipewire-pulse, bluez, wmctrl\n"
         f"Description: AuxHop: Dynamic Island Audio Switcher & Split Router for Ubuntu/Debian\n"

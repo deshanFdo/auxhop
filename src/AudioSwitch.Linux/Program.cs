@@ -66,7 +66,7 @@ internal static class Program
         var v = typeof(Program).Assembly.GetName().Version;
         if (v is { Major: > 0 })
             return $"{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}";
-        return "1.6.9";
+        return "1.7.0";
     }
 
     private static void PrintUsage()
