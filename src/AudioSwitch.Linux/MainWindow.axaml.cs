@@ -38,11 +38,15 @@ public partial class MainWindow : Window
     private readonly LinuxTelemetryService _telemetry = new();
     private readonly DispatcherTimer _collapseTimer = new();
     private readonly DispatcherTimer _telemetryTimer = new();
+    private readonly DispatcherTimer _dragSaveTimer = new();
 
     private LinuxSettings _settings = new();
     private IslandState _state = IslandState.ThinLine;
     private IslandPage _page = IslandPage.Audio;
     private AudioSubTab _subTab = AudioSubTab.Outputs;
+    private bool _isOpened;
+    private bool _isUserDragging;
+    private PixelPoint? _lastProgrammaticPosition;
 
     private IReadOnlyList<LinuxAudioEndpoint> _sinks = Array.Empty<LinuxAudioEndpoint>();
     private IReadOnlyList<LinuxAudioEndpoint> _sources = Array.Empty<LinuxAudioEndpoint>();
@@ -73,11 +77,30 @@ public partial class MainWindow : Window
         _telemetryTimer.Interval = TimeSpan.FromSeconds(2);
         _telemetryTimer.Tick += (_, _) => RefreshTelemetry();
 
+        _dragSaveTimer.Interval = TimeSpan.FromMilliseconds(450);
+        _dragSaveTimer.Tick += (_, _) =>
+        {
+            _dragSaveTimer.Stop();
+            if (!_isUserDragging) return;
+            _isUserDragging = false;
+            if (_lastProgrammaticPosition is not { } last ||
+                Math.Abs(Position.X - last.X) >= 4 ||
+                Math.Abs(Position.Y - last.Y) >= 4)
+            {
+                _settings.DockAnchor = "Custom";
+                _settings.CustomPosX = Position.X;
+                _settings.CustomPosY = Position.Y;
+                _settings.Save();
+                UpdateAnchorButtons();
+            }
+        };
+
         _mpris.MediaUpdated += snap => Dispatcher.UIThread.Post(() => ApplyMediaSnapshot(snap));
         _audio.AudioStateChanged += () => Dispatcher.UIThread.Post(RefreshDevices);
 
         Opened += (_, _) =>
         {
+            _isOpened = true;
             _settings = LinuxSettings.Load();
             _isUpdatingUi = true;
             AutoMuteCheck.IsChecked = _settings.MuteInactiveDevices;
@@ -86,17 +109,47 @@ public partial class MainWindow : Window
             DelayLabel.Text = $"{_settings.SyncDelayMs} ms";
             _isUpdatingUi = false;
 
+            var ver = typeof(MainWindow).Assembly.GetName().Version;
+            string verLabel = ver is { Major: > 0 } ? $"{ver.Major}.{ver.Minor}.{Math.Max(0, ver.Build)}" : "1.7.0";
+            StatusBanner.Text = $"AuxHop Linux v{verLabel}";
+
             _mpris.SetPreferredProvider(_settings.UseYouTubeMusicDefault);
             _mpris.StartMonitoring();
             _audio.StartMonitoring();
-            PositionTopCenter();
+            ApplyDockPlacement(sendCompositorHints: true);
+            DispatcherTimer.RunOnce(() =>
+            {
+                if (_isOpened && !_isUserDragging) ApplyDockPlacement(sendCompositorHints: true);
+            }, TimeSpan.FromMilliseconds(75));
+            DispatcherTimer.RunOnce(() =>
+            {
+                if (_isOpened && !_isUserDragging) ApplyDockPlacement(sendCompositorHints: true);
+            }, TimeSpan.FromMilliseconds(320));
             RefreshDevices();
             UpdateMusicProviderButtons();
+            UpdateAnchorButtons();
+        };
+
+        SizeChanged += (_, _) =>
+        {
+            if (_isOpened && !_isUserDragging)
+            {
+                ApplyDockPlacement(sendCompositorHints: false);
+            }
+        };
+
+        PositionChanged += (_, _) =>
+        {
+            if (_isUserDragging)
+            {
+                _dragSaveTimer.Stop();
+                _dragSaveTimer.Start();
+            }
         };
 
         Deactivated += (_, _) =>
         {
-            if (_state != IslandState.ThinLine)
+            if (_state != IslandState.ThinLine && !_isUserDragging)
             {
                 CollapseToThinLine();
             }
@@ -109,7 +162,14 @@ public partial class MainWindow : Window
             _mpris.Dispose();
             _collapseTimer.Stop();
             _telemetryTimer.Stop();
+            _dragSaveTimer.Stop();
         };
+    }
+
+    public void PrepareInitialPlacement()
+    {
+        _settings = LinuxSettings.Load();
+        ApplyDockPlacement(sendCompositorHints: false);
     }
 
     public void ExpandToDeckFromTray()
@@ -139,16 +199,80 @@ public partial class MainWindow : Window
         RefreshDevices();
     }
 
-    private void PositionTopCenter()
+    private void ApplyDockPlacement(bool sendCompositorHints)
     {
-        var screen = Screens.Primary;
-        if (screen == null) return;
-        double scale = screen.Scaling > 0 ? screen.Scaling : 1.0;
-        double logicalWidth = screen.WorkingArea.Width / scale;
-        double x = (screen.WorkingArea.X / scale) + (logicalWidth - Width) / 2.0;
-        double y = screen.WorkingArea.Y / scale;
-        Position = new PixelPoint((int)Math.Round(x * scale), (int)Math.Round(y * scale));
+        var anchor = LinuxWindowPlacementService.ParseAnchor(_settings.DockAnchor);
+        double logicalH = Bounds.Height > 1 ? Bounds.Height : 14;
+        var target = LinuxWindowPlacementService.ComputeTargetPoint(
+            Screens,
+            Width,
+            logicalH,
+            anchor,
+            _settings.CustomPosX,
+            _settings.CustomPosY);
+
+        if (target is not { } pt) return;
+
+        _lastProgrammaticPosition = pt;
+        Position = pt;
+        if (sendCompositorHints)
+        {
+            LinuxWindowPlacementService.ApplyCompositorPlacementAsync(pt, force: true);
+        }
     }
+
+    private void SetAnchorPreset(LinuxDockAnchor anchor)
+    {
+        _settings.DockAnchor = LinuxWindowPlacementService.AnchorToSettingString(anchor);
+        _settings.CustomPosX = null;
+        _settings.CustomPosY = null;
+        _settings.Save();
+        UpdateAnchorButtons();
+        ApplyDockPlacement(sendCompositorHints: true);
+    }
+
+    private void UpdateAnchorButtons()
+    {
+        var current = LinuxWindowPlacementService.ParseAnchor(_settings.DockAnchor);
+        AnchorHintText.Text = current switch
+        {
+            LinuxDockAnchor.TopLeft => "Top Left",
+            LinuxDockAnchor.TopRight => "Top Right",
+            LinuxDockAnchor.BottomCenter => "Bottom Center",
+            LinuxDockAnchor.Custom => "Custom (Dragged)",
+            _ => "Top Center"
+        };
+
+        IBrush activeBg = new SolidColorBrush(Color.Parse("#382563EB"));
+        IBrush activeBorder = new SolidColorBrush(Color.Parse("#8860A5FA"));
+        IBrush idleBg = new SolidColorBrush(Color.Parse("#241F2937"));
+        IBrush idleBorder = new SolidColorBrush(Color.Parse("#26FFFFFF"));
+
+        void StyleBtn(Button btn, bool active)
+        {
+            btn.Background = active ? activeBg : idleBg;
+            btn.BorderBrush = active ? activeBorder : idleBorder;
+        }
+
+        StyleBtn(AnchorTopCenterBtn, current == LinuxDockAnchor.TopCenter);
+        StyleBtn(AnchorTopLeftBtn, current == LinuxDockAnchor.TopLeft);
+        StyleBtn(AnchorTopRightBtn, current == LinuxDockAnchor.TopRight);
+        StyleBtn(AnchorBottomBtn, current == LinuxDockAnchor.BottomCenter);
+    }
+
+    private void HeaderDrag_PointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+        _isUserDragging = true;
+        _dragSaveTimer.Stop();
+        _dragSaveTimer.Start();
+        BeginMoveDrag(e);
+    }
+
+    private void AnchorTopCenterBtn_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => SetAnchorPreset(LinuxDockAnchor.TopCenter);
+    private void AnchorTopLeftBtn_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => SetAnchorPreset(LinuxDockAnchor.TopLeft);
+    private void AnchorTopRightBtn_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => SetAnchorPreset(LinuxDockAnchor.TopRight);
+    private void AnchorBottomBtn_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => SetAnchorPreset(LinuxDockAnchor.BottomCenter);
 
     private void SetState(IslandState next)
     {

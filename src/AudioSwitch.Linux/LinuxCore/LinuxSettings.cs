@@ -30,6 +30,9 @@ internal sealed class LinuxSettings
     public bool HideMusicToTray { get; set; } = true;
     public bool UseYouTubeMusicDefault { get; set; } = false;
     public int SyncDelayMs { get; set; } = 170;
+    public string DockAnchor { get; set; } = "TopCenter";
+    public int? CustomPosX { get; set; }
+    public int? CustomPosY { get; set; }
 
     private static readonly JsonSerializerOptions SafeJsonOptions = new()
     {
@@ -55,6 +58,8 @@ internal sealed class LinuxSettings
                     {
                         var migrated = JsonSerializer.Deserialize<LinuxSettings>(legacyPlain, SafeJsonOptions) ?? new LinuxSettings();
                         migrated.SyncDelayMs = Math.Clamp(migrated.SyncDelayMs, 0, 350);
+                        migrated.DockAnchor = LinuxWindowPlacementService.AnchorToSettingString(
+                            LinuxWindowPlacementService.ParseAnchor(migrated.DockAnchor));
                         migrated.Save();
                         return migrated;
                     }
@@ -69,6 +74,8 @@ internal sealed class LinuxSettings
                 ? JsonSerializer.Deserialize<LinuxSettings>(plain, SafeJsonOptions) ?? new LinuxSettings()
                 : new LinuxSettings();
             loaded.SyncDelayMs = Math.Clamp(loaded.SyncDelayMs, 0, 350);
+            loaded.DockAnchor = LinuxWindowPlacementService.AnchorToSettingString(
+                LinuxWindowPlacementService.ParseAnchor(loaded.DockAnchor));
             return loaded;
         }
         catch

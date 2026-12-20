@@ -20,7 +20,7 @@ internal sealed record UpdateInfo(
 /// </summary>
 internal sealed class UpdateService : IDisposable
 {
-    private const string LatestReleaseApi = "https://api.github.com/repos/deshanFdo/bluetooth-AUX/releases/latest";
+    private const string LatestReleaseApi = "https://api.github.com/repos/deshanFdo/auxhop/releases/latest";
     private const long MinPlausibleSize = 5L * 1024 * 1024;
     private const long MaxPlausibleSize = 400L * 1024 * 1024;
 

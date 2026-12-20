@@ -24,6 +24,7 @@ public partial class App : Application
             _mainWindow = new MainWindow();
             desktop.MainWindow = _mainWindow;
             SetupTrayIcon(desktop);
+            _mainWindow.PrepareInitialPlacement();
             _mainWindow.Show();
         }
 
@@ -35,7 +36,7 @@ public partial class App : Application
         WindowIcon? icon = null;
         try
         {
-            using var stream = AssetLoader.Open(new Uri("avares://AuxHop/Assets/AudioSwitch.ico"));
+            using var stream = AssetLoader.Open(new Uri("avares://AuxHop/Assets/AuxHop.ico"));
             icon = new WindowIcon(stream);
         }
         catch { }

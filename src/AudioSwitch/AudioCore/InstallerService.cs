@@ -18,9 +18,9 @@ internal sealed record InstallOptions(
 internal static class InstallerService
 {
     public const string AppDisplayName = "AuxHop";
-    public const string AppVersion = "1.6.9";
+    public const string AppVersion = "1.7.0";
     public const string PublisherName = "AuxHop Labs";
-    public const string RepoUrl = "https://github.com/deshanFdo/bluetooth-AUX";
+    public const string RepoUrl = "https://github.com/deshanFdo/auxhop";
 
     private static readonly byte[] InstallSealEntropy =
         Encoding.UTF8.GetBytes("AudioSwitch::InstallSeal::v1");

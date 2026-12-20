@@ -498,7 +498,7 @@ public partial class MainWindow : Window
         IntPtr hIcon = IntPtr.Zero;
         try
         {
-            var res = System.Windows.Application.GetResourceStream(new Uri("pack://application:,,,/Assets/AudioSwitch.ico"));
+            var res = System.Windows.Application.GetResourceStream(new Uri("pack://application:,,,/Assets/AuxHop.ico"));
             if (res?.Stream != null)
             {
                 using (res.Stream)

@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="clr-namespace:AudioSwitch.Controls"
         Title="AuxHop"
-        Icon="pack://application:,,,/AuxHop;component/Assets/AudioSwitch.ico"
+        Icon="pack://application:,,,/AuxHop;component/Assets/AuxHop.ico"
         Width="384"
         Height="560"
         WindowStyle="None"
