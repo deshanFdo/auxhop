@@ -1,4 +1,6 @@
+using System.Collections;
 using System.Collections.Concurrent;
+using System.Reflection;
 using System.Runtime.InteropServices;
 
 namespace AudioSwitch.AudioCore;
@@ -9,15 +11,16 @@ internal sealed record DisplayBrightnessInfo(
     bool IsInternal,
     int BrightnessPercent,
     bool IsSupported,
-    string? UnsupportedReason = null);
+    string? UnsupportedReason = null,
+    bool IsSoftware = false);
 
 /// <summary>
 /// Enumerates and adjusts per-display hardware brightness across internal laptop panels
-/// (WMI root\wmi) and external monitors (Win32 dxva2.dll DDC/CI) with zero external dependencies.
+/// (kernel \\.\LCD IOCTL + WMI root\wmi), external monitors (Win32 dxva2.dll DDC/CI and VCP 0x10),
+/// and a per-display GDI gamma dimmer fallback when hardware DDC/CI is unavailable.
 /// </summary>
 internal sealed class DisplayBrightnessService : IDisposable
 {
-    private const uint McCapsBrightness = 0x00000002;
     private const uint QdcOnlyActivePaths = 0x00000002;
     private const int DisplayConfigDeviceInfoGetSourceName = 1;
     private const int DisplayConfigDeviceInfoGetTargetName = 2;
@@ -25,6 +28,16 @@ internal sealed class DisplayBrightnessService : IDisposable
     private const uint OutputTechInternal = 0x80000000;
     private const uint OutputTechDisplayPortEmbedded = 11;
     private const uint OutputTechLvds = 6;
+
+    private const uint GenericRead = 0x80000000;
+    private const uint GenericWrite = 0x40000000;
+    private const uint FileShareRead = 0x00000001;
+    private const uint FileShareWrite = 0x00000002;
+    private const uint OpenExisting = 3;
+    private const uint IoctlVideoQueryDisplayBrightness = 0x00230498;
+    private const uint IoctlVideoSetDisplayBrightness = 0x0023049C;
+
+    private const byte VcpLuminance = 0x10;
 
     private sealed class TargetMeta
     {
@@ -36,19 +49,23 @@ internal sealed class DisplayBrightnessService : IDisposable
     private sealed class PhysicalMonitorEntry
     {
         public string Id { get; init; } = string.Empty;
-        public string Name { get; init; } = string.Empty;
+        public string Kind { get; init; } = string.Empty; // "wmi" | "lcd" | "dxva" | "dxva-vcp" | "gamma"
         public bool IsInternal { get; init; }
         public string? WmiInstanceName { get; init; }
+        public bool UseLcdIoctl { get; init; }
         public IntPtr HMonitor { get; init; }
         public uint PhysicalIndex { get; init; }
         public uint MinValue { get; init; }
         public uint MaxValue { get; init; } = 100;
+        public string GdiDevice { get; init; } = string.Empty;
     }
 
     private readonly object _sync = new();
     private readonly ConcurrentDictionary<string, PhysicalMonitorEntry> _entries = new();
     private readonly ConcurrentDictionary<string, int> _pendingWrites = new();
     private readonly ConcurrentDictionary<string, int> _inflightWorkers = new();
+    private readonly ConcurrentDictionary<string, ushort[]> _baselineGammaRamps = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, int> _softwarePercents = new(StringComparer.OrdinalIgnoreCase);
     private bool _disposed;
 
     public IReadOnlyList<DisplayBrightnessInfo> GetDisplays()
@@ -60,92 +77,153 @@ internal sealed class DisplayBrightnessService : IDisposable
 
         var pathMeta = QueryActiveDisplayMetadata();
         var wmiPanels = QueryWmiPanels();
+        bool lcdAvailable = TryQueryLcdIoctl(out int lcdPercent);
+        bool addedInternal = false;
 
         int internalIdx = 0;
         foreach (var panel in wmiPanels)
         {
             internalIdx++;
+            addedInternal = true;
             string friendly = FindInternalDisplayName(pathMeta, internalIdx);
             string id = $"wmi:{panel.InstanceName}";
-            var entry = new PhysicalMonitorEntry
+            nextEntries[id] = new PhysicalMonitorEntry
             {
                 Id = id,
-                Name = friendly,
+                Kind = "wmi",
                 IsInternal = true,
-                WmiInstanceName = panel.InstanceName
+                WmiInstanceName = panel.InstanceName,
+                UseLcdIoctl = lcdAvailable && wmiPanels.Count == 1
             };
-            nextEntries[id] = entry;
             result.Add(new DisplayBrightnessInfo(id, friendly, true, panel.Brightness, true));
         }
 
-        // Enumerate external HMONITOR outputs via dxva2 DDC/CI, skipping internal panels handled by WMI
+        if (!addedInternal && lcdAvailable)
+        {
+            addedInternal = true;
+            string friendly = FindInternalDisplayName(pathMeta, 1);
+            const string id = "lcd:internal";
+            nextEntries[id] = new PhysicalMonitorEntry
+            {
+                Id = id,
+                Kind = "lcd",
+                IsInternal = true,
+                UseLcdIoctl = true
+            };
+            result.Add(new DisplayBrightnessInfo(id, friendly, true, lcdPercent, true));
+        }
+
         var monitorHandles = EnumerateMonitors();
         int extCounter = 0;
         foreach (var (hMon, gdiName) in monitorHandles)
         {
             pathMeta.TryGetValue(gdiName, out var meta);
-            if (meta?.IsInternal == true && wmiPanels.Count > 0)
+            if (meta?.IsInternal == true && addedInternal)
             {
                 continue;
             }
 
-            if (!GetNumberOfPhysicalMonitorsFromHMONITOR(hMon, out uint count) || count == 0)
-            {
-                continue;
-            }
+            bool isInternalFallback = meta?.IsInternal == true;
+            bool enumeratedPhysical = false;
 
-            var physMonitors = new PhysicalMonitor[count];
-            if (!GetPhysicalMonitorsFromHMONITOR(hMon, count, physMonitors))
+            if (GetNumberOfPhysicalMonitorsFromHMONITOR(hMon, out uint count) && count > 0)
             {
-                continue;
-            }
-
-            try
-            {
-                for (uint i = 0; i < count; i++)
+                var physMonitors = new PhysicalMonitor[count];
+                if (GetPhysicalMonitorsFromHMONITOR(hMon, count, physMonitors))
                 {
-                    extCounter++;
-                    IntPtr hPhys = physMonitors[i].hPhysicalMonitor;
-                    string baseName = !string.IsNullOrWhiteSpace(meta?.FriendlyName)
-                        ? meta.FriendlyName
-                        : (!string.IsNullOrWhiteSpace(physMonitors[i].szPhysicalMonitorDescription)
-                            ? physMonitors[i].szPhysicalMonitorDescription.Trim()
-                            : $"Display {extCounter}");
-                    string displayName = count > 1 ? $"{baseName} #{i + 1}" : baseName;
-                    string id = $"dxva:{gdiName}:{i}";
-                    bool isInternalFallback = meta?.IsInternal == true;
-
-                    if (GetMonitorCapabilities(hPhys, out uint caps, out _) &&
-                        (caps & McCapsBrightness) != 0 &&
-                        GetMonitorBrightness(hPhys, out uint minVal, out uint curVal, out uint maxVal) &&
-                        maxVal > minVal)
+                    enumeratedPhysical = true;
+                    try
                     {
-                        int pct = (int)Math.Round(((curVal - minVal) * 100.0) / (maxVal - minVal));
-                        pct = Math.Clamp(pct, 0, 100);
-                        nextEntries[id] = new PhysicalMonitorEntry
+                        for (uint i = 0; i < count; i++)
                         {
-                            Id = id,
-                            Name = displayName,
-                            IsInternal = isInternalFallback,
-                            HMonitor = hMon,
-                            PhysicalIndex = i,
-                            MinValue = minVal,
-                            MaxValue = maxVal
-                        };
-                        result.Add(new DisplayBrightnessInfo(id, displayName, isInternalFallback, pct, true));
+                            extCounter++;
+                            IntPtr hPhys = physMonitors[i].hPhysicalMonitor;
+                            string baseName = !string.IsNullOrWhiteSpace(meta?.FriendlyName)
+                                ? meta.FriendlyName
+                                : (!string.IsNullOrWhiteSpace(physMonitors[i].szPhysicalMonitorDescription)
+                                    ? physMonitors[i].szPhysicalMonitorDescription.Trim()
+                                    : (isInternalFallback ? "Built-in Display" : $"Display {extCounter}"));
+                            string displayName = count > 1 ? $"{baseName} #{i + 1}" : baseName;
+
+                            // Many monitors return GetMonitorCapabilities=False (e.g. invalid cap string)
+                            // even while GetMonitorBrightness and VCP 0x10 work normally.
+                            if (GetMonitorBrightness(hPhys, out uint minVal, out uint curVal, out uint maxVal) && maxVal > minVal)
+                            {
+                                string id = $"dxva:{gdiName}:{i}";
+                                int pct = Math.Clamp((int)Math.Round(((curVal - minVal) * 100.0) / (maxVal - minVal)), 0, 100);
+                                nextEntries[id] = new PhysicalMonitorEntry
+                                {
+                                    Id = id,
+                                    Kind = "dxva",
+                                    IsInternal = isInternalFallback,
+                                    HMonitor = hMon,
+                                    PhysicalIndex = i,
+                                    MinValue = minVal,
+                                    MaxValue = maxVal,
+                                    GdiDevice = gdiName
+                                };
+                                result.Add(new DisplayBrightnessInfo(id, displayName, isInternalFallback, pct, true));
+                                continue;
+                            }
+
+                            if (GetVCPFeatureAndVCPFeatureReply(hPhys, VcpLuminance, out _, out uint vcpCur, out uint vcpMax) && vcpMax > 0)
+                            {
+                                string id = $"vcp:{gdiName}:{i}";
+                                int pct = Math.Clamp((int)Math.Round((vcpCur * 100.0) / vcpMax), 0, 100);
+                                nextEntries[id] = new PhysicalMonitorEntry
+                                {
+                                    Id = id,
+                                    Kind = "dxva-vcp",
+                                    IsInternal = isInternalFallback,
+                                    HMonitor = hMon,
+                                    PhysicalIndex = i,
+                                    MinValue = 0,
+                                    MaxValue = vcpMax,
+                                    GdiDevice = gdiName
+                                };
+                                result.Add(new DisplayBrightnessInfo(id, displayName, isInternalFallback, pct, true));
+                                continue;
+                            }
+
+                            if (TryAddGammaFallback(gdiName, displayName, isInternalFallback, nextEntries, result))
+                            {
+                                continue;
+                            }
+
+                            string fallbackId = $"unavail:{gdiName}:{i}";
+                            result.Add(new DisplayBrightnessInfo(
+                                fallbackId,
+                                displayName,
+                                isInternalFallback,
+                                0,
+                                false,
+                                "Enable DDC/CI in monitor menu"));
+                        }
                     }
-                    else
+                    finally
                     {
-                        string reason = isInternalFallback
-                            ? "Brightness interface unavailable"
-                            : "DDC/CI disabled or unsupported";
-                        result.Add(new DisplayBrightnessInfo(id, displayName, isInternalFallback, 0, false, reason));
+                        DestroyPhysicalMonitors(count, physMonitors);
                     }
                 }
             }
-            finally
+
+            if (!enumeratedPhysical && !string.IsNullOrWhiteSpace(gdiName))
             {
-                DestroyPhysicalMonitors(count, physMonitors);
+                extCounter++;
+                string fallbackName = !string.IsNullOrWhiteSpace(meta?.FriendlyName)
+                    ? meta.FriendlyName
+                    : (isInternalFallback ? "Built-in Display" : $"Display {extCounter}");
+
+                if (!TryAddGammaFallback(gdiName, fallbackName, isInternalFallback, nextEntries, result))
+                {
+                    result.Add(new DisplayBrightnessInfo(
+                        $"unavail:{gdiName}",
+                        fallbackName,
+                        isInternalFallback,
+                        0,
+                        false,
+                        "Monitor interface unavailable"));
+                }
             }
         }
 
@@ -159,6 +237,36 @@ internal sealed class DisplayBrightnessService : IDisposable
         }
 
         return result;
+    }
+
+    private bool TryAddGammaFallback(
+        string gdiName,
+        string displayName,
+        bool isInternal,
+        Dictionary<string, PhysicalMonitorEntry> nextEntries,
+        List<DisplayBrightnessInfo> result)
+    {
+        if (string.IsNullOrWhiteSpace(gdiName) || !TryEnsureBaselineGamma(gdiName))
+        {
+            return false;
+        }
+
+        string id = $"gamma:{gdiName}";
+        if (nextEntries.ContainsKey(id))
+        {
+            return true;
+        }
+
+        int pct = _softwarePercents.GetOrAdd(id, 100);
+        nextEntries[id] = new PhysicalMonitorEntry
+        {
+            Id = id,
+            Kind = "gamma",
+            IsInternal = isInternal,
+            GdiDevice = gdiName
+        };
+        result.Add(new DisplayBrightnessInfo(id, displayName, isInternal, pct, true, null, IsSoftware: true));
+        return true;
     }
 
     public void QueueSetBrightness(string displayId, int percent, Action<string, bool, string?>? onComplete = null)
@@ -204,12 +312,30 @@ internal sealed class DisplayBrightnessService : IDisposable
         }
 
         int clamped = Math.Clamp(percent, 0, 100);
-        if (!string.IsNullOrEmpty(entry.WmiInstanceName))
-        {
-            return SetWmiBrightness(entry.WmiInstanceName, clamped, out error);
-        }
 
-        return SetDxvaBrightness(entry, clamped, out error);
+        switch (entry.Kind)
+        {
+            case "lcd":
+                return TrySetLcdIoctl(clamped, out error);
+
+            case "wmi":
+                if (entry.UseLcdIoctl && TrySetLcdIoctl(clamped, out _))
+                {
+                    return true;
+                }
+                return SetWmiBrightness(entry.WmiInstanceName!, clamped, out error);
+
+            case "dxva":
+            case "dxva-vcp":
+                return SetDxvaBrightness(entry, clamped, out error);
+
+            case "gamma":
+                return SetGammaBrightness(displayId, entry.GdiDevice, clamped, out error);
+
+            default:
+                error = "Unsupported display backend";
+                return false;
+        }
     }
 
     private static string FindInternalDisplayName(Dictionary<string, TargetMeta> meta, int internalIdx)
@@ -223,6 +349,68 @@ internal sealed class DisplayBrightnessService : IDisposable
         return internalIdx <= 1 ? "Built-in Display" : $"Built-in Display {internalIdx}";
     }
 
+    private static bool TryQueryLcdIoctl(out int percent)
+    {
+        percent = 0;
+        IntPtr h = OpenLcdDevice();
+        if (h == new IntPtr(-1)) return false;
+
+        try
+        {
+            byte[] outBuf = new byte[4];
+            if (!DeviceIoControl(h, IoctlVideoQueryDisplayBrightness, null, 0, outBuf, (uint)outBuf.Length, out uint bytesReturned, IntPtr.Zero) || bytesReturned < 3)
+            {
+                return false;
+            }
+
+            // DISPLAY_BRIGHTNESS: byte 0 = ucDisplayPolicy, byte 1 = ucACBrightness, byte 2 = ucDCBrightness
+            percent = Math.Clamp((int)outBuf[1], 0, 100);
+            return true;
+        }
+        finally
+        {
+            CloseHandle(h);
+        }
+    }
+
+    private static bool TrySetLcdIoctl(int percent, out string? error)
+    {
+        error = null;
+        IntPtr h = OpenLcdDevice();
+        if (h == new IntPtr(-1))
+        {
+            error = "Internal display device unavailable";
+            return false;
+        }
+
+        try
+        {
+            byte level = (byte)Math.Clamp(percent, 0, 100);
+            // Policy 0x03 updates both AC and DC active brightness policies cleanly
+            byte[] inBuf = { 0x03, level, level };
+            if (!DeviceIoControl(h, IoctlVideoSetDisplayBrightness, inBuf, (uint)inBuf.Length, null, 0, out _, IntPtr.Zero))
+            {
+                error = $"IOCTL error {Marshal.GetLastWin32Error()}";
+                return false;
+            }
+            return true;
+        }
+        finally
+        {
+            CloseHandle(h);
+        }
+    }
+
+    private static IntPtr OpenLcdDevice()
+    {
+        IntPtr h = CreateFile(@"\\.\LCD", GenericRead | GenericWrite, FileShareRead | FileShareWrite, IntPtr.Zero, OpenExisting, 0, IntPtr.Zero);
+        if (h == new IntPtr(-1))
+        {
+            h = CreateFile(@"\\.\LCD", GenericRead, FileShareRead | FileShareWrite, IntPtr.Zero, OpenExisting, 0, IntPtr.Zero);
+        }
+        return h;
+    }
+
     private static List<(string InstanceName, int Brightness)> QueryWmiPanels()
     {
         var list = new List<(string, int)>();
@@ -231,31 +419,42 @@ internal sealed class DisplayBrightnessService : IDisposable
             Type? locatorType = Type.GetTypeFromProgID("WbemScripting.SWbemLocator");
             if (locatorType == null) return list;
 
-            dynamic? locator = Activator.CreateInstance(locatorType);
+            object? locator = Activator.CreateInstance(locatorType);
             if (locator == null) return list;
 
-            dynamic? service = locator.ConnectServer(".", @"root\wmi");
+            object? service = locatorType.InvokeMember(
+                "ConnectServer",
+                BindingFlags.InvokeMethod,
+                null,
+                locator,
+                new object[] { ".", @"root\wmi" });
             if (service == null) return list;
 
-            dynamic? items = service.ExecQuery("SELECT InstanceName, CurrentBrightness, Active FROM WmiMonitorBrightness");
-            if (items == null) return list;
+            object? items = service.GetType().InvokeMember(
+                "ExecQuery",
+                BindingFlags.InvokeMethod,
+                null,
+                service,
+                new object[] { "SELECT InstanceName, CurrentBrightness, Active FROM WmiMonitorBrightness" });
+            if (items is not IEnumerable enumerable) return list;
 
-            foreach (dynamic item in items)
+            foreach (object item in enumerable)
             {
-                string? inst = item.InstanceName as string;
+                string? inst = ReadSwbemProperty(item, "InstanceName") as string;
                 if (string.IsNullOrWhiteSpace(inst)) continue;
 
-                bool active = true;
-                try { active = Convert.ToBoolean(item.Active); } catch { }
+                object? activeObj = ReadSwbemProperty(item, "Active");
+                bool active = activeObj == null || Convert.ToBoolean(activeObj);
                 if (!active) continue;
 
-                int brightness = Math.Clamp(Convert.ToInt32(item.CurrentBrightness), 0, 100);
+                object? curObj = ReadSwbemProperty(item, "CurrentBrightness");
+                int brightness = curObj != null ? Math.Clamp(Convert.ToInt32(curObj), 0, 100) : 100;
                 list.Add((inst, brightness));
             }
         }
         catch
         {
-            // Desktop PCs without internal eDP/LVDS backlight controllers have no WmiMonitorBrightness instances.
+            // Desktop PCs or drivers without WmiMonitorBrightness fall back to \\.\LCD IOCTL or dxva2/gamma.
         }
         return list;
     }
@@ -272,21 +471,56 @@ internal sealed class DisplayBrightnessService : IDisposable
                 return false;
             }
 
-            dynamic? locator = Activator.CreateInstance(locatorType);
-            dynamic? service = locator?.ConnectServer(".", @"root\wmi");
-            dynamic? methods = service?.ExecQuery("SELECT InstanceName, Active FROM WmiMonitorBrightnessMethods");
-            if (methods == null)
+            object? locator = Activator.CreateInstance(locatorType);
+            if (locator == null)
+            {
+                error = "WMI unavailable";
+                return false;
+            }
+
+            object? service = locatorType.InvokeMember(
+                "ConnectServer",
+                BindingFlags.InvokeMethod,
+                null,
+                locator,
+                new object[] { ".", @"root\wmi" });
+            if (service == null)
+            {
+                error = "WMI namespace unavailable";
+                return false;
+            }
+
+            object? methods = service.GetType().InvokeMember(
+                "ExecQuery",
+                BindingFlags.InvokeMethod,
+                null,
+                service,
+                new object[] { "SELECT * FROM WmiMonitorBrightnessMethods" });
+            if (methods is not IEnumerable enumerable)
             {
                 error = "WmiMonitorBrightnessMethods unavailable";
                 return false;
             }
 
-            foreach (dynamic methodObj in methods)
+            foreach (object methodObj in enumerable)
             {
-                string? inst = methodObj.InstanceName as string;
+                string? inst = ReadSwbemProperty(methodObj, "InstanceName") as string;
                 if (!string.Equals(inst, instanceName, StringComparison.OrdinalIgnoreCase)) continue;
 
-                methodObj.WmiSetBrightness((uint)1, (byte)percent);
+                // Use SWbemObject.ExecMethod_ with InParameters so COM Automation does not hit DISP_E_TYPEMISMATCH.
+                object? methodsSet = methodObj.GetType().InvokeMember("Methods_", BindingFlags.GetProperty, null, methodObj, null);
+                object? methodDef = methodsSet?.GetType().InvokeMember("Item", BindingFlags.InvokeMethod, null, methodsSet, new object[] { "WmiSetBrightness" });
+                object? inProto = methodDef?.GetType().InvokeMember("InParameters", BindingFlags.GetProperty, null, methodDef, null);
+                object? inParams = inProto?.GetType().InvokeMember("SpawnInstance_", BindingFlags.InvokeMethod, null, inProto, null);
+                if (inParams == null)
+                {
+                    error = "Could not build WMI parameters";
+                    return false;
+                }
+
+                WriteSwbemProperty(inParams, "Timeout", 1);
+                WriteSwbemProperty(inParams, "Brightness", (byte)percent);
+                methodObj.GetType().InvokeMember("ExecMethod_", BindingFlags.InvokeMethod, null, methodObj, new object[] { "WmiSetBrightness", inParams });
                 return true;
             }
 
@@ -295,8 +529,36 @@ internal sealed class DisplayBrightnessService : IDisposable
         }
         catch (Exception ex)
         {
-            error = ex.Message;
+            error = ex.InnerException?.Message ?? ex.Message;
             return false;
+        }
+    }
+
+    private static object? ReadSwbemProperty(object swbemObj, string propName)
+    {
+        try
+        {
+            return swbemObj.GetType().InvokeMember(propName, BindingFlags.GetProperty, null, swbemObj, null);
+        }
+        catch
+        {
+            object? props = swbemObj.GetType().InvokeMember("Properties_", BindingFlags.GetProperty, null, swbemObj, null);
+            object? prop = props?.GetType().InvokeMember("Item", BindingFlags.InvokeMethod, null, props, new object[] { propName });
+            return prop?.GetType().InvokeMember("Value", BindingFlags.GetProperty, null, prop, null);
+        }
+    }
+
+    private static void WriteSwbemProperty(object swbemObj, string propName, object value)
+    {
+        try
+        {
+            swbemObj.GetType().InvokeMember(propName, BindingFlags.SetProperty, null, swbemObj, new[] { value });
+        }
+        catch
+        {
+            object? props = swbemObj.GetType().InvokeMember("Properties_", BindingFlags.GetProperty, null, swbemObj, null);
+            object? prop = props?.GetType().InvokeMember("Item", BindingFlags.InvokeMethod, null, props, new object[] { propName });
+            prop?.GetType().InvokeMember("Value", BindingFlags.SetProperty, null, prop, new[] { value });
         }
     }
 
@@ -321,16 +583,129 @@ internal sealed class DisplayBrightnessService : IDisposable
             IntPtr hPhys = physMonitors[entry.PhysicalIndex].hPhysicalMonitor;
             uint raw = (uint)Math.Round(entry.MinValue + ((entry.MaxValue - entry.MinValue) * (percent / 100.0)));
             raw = Math.Clamp(raw, entry.MinValue, entry.MaxValue);
-            if (!SetMonitorBrightness(hPhys, raw))
+
+            if (entry.Kind == "dxva")
             {
-                error = "DDC/CI write failed";
-                return false;
+                if (SetMonitorBrightness(hPhys, raw) || SetVCPFeature(hPhys, VcpLuminance, raw))
+                {
+                    return true;
+                }
             }
-            return true;
+            else if (SetVCPFeature(hPhys, VcpLuminance, raw) || SetMonitorBrightness(hPhys, raw))
+            {
+                return true;
+            }
+
+            error = "DDC/CI write rejected";
+            return false;
         }
         finally
         {
             DestroyPhysicalMonitors(count, physMonitors);
+        }
+    }
+
+    private bool TryEnsureBaselineGamma(string gdiDevice)
+    {
+        if (_baselineGammaRamps.ContainsKey(gdiDevice))
+        {
+            return true;
+        }
+
+        IntPtr hdc = CreateDC(null, gdiDevice, null, IntPtr.Zero);
+        if (hdc == IntPtr.Zero) return false;
+        try
+        {
+            ushort[] ramp = new ushort[256 * 3];
+            if (!GetDeviceGammaRamp(hdc, ramp))
+            {
+                return false;
+            }
+
+            _baselineGammaRamps.TryAdd(gdiDevice, ramp);
+            return true;
+        }
+        finally
+        {
+            DeleteDC(hdc);
+        }
+    }
+
+    private bool SetGammaBrightness(string displayId, string gdiDevice, int percent, out string? error)
+    {
+        error = null;
+        if (!TryEnsureBaselineGamma(gdiDevice) || !_baselineGammaRamps.TryGetValue(gdiDevice, out ushort[]? baseline))
+        {
+            error = "Software gamma dimmer unavailable";
+            return false;
+        }
+
+        IntPtr hdc = CreateDC(null, gdiDevice, null, IntPtr.Zero);
+        if (hdc == IntPtr.Zero)
+        {
+            error = "Display DC unavailable";
+            return false;
+        }
+
+        try
+        {
+            // WDDM rejects overly compressed gamma ramps; start at 0.50..1.00 and step up if driver enforces higher slope.
+            double baseScale = 0.50 + 0.50 * (percent / 100.0);
+            for (int step = 0; step <= 10; step++)
+            {
+                double scale = Math.Min(1.0, baseScale + step * 0.05);
+                ushort[] scaled = BuildScaledRamp(baseline, scale);
+                if (SetDeviceGammaRamp(hdc, scaled))
+                {
+                    _softwarePercents[displayId] = percent;
+                    return true;
+                }
+                if (scale >= 1.0) break;
+            }
+
+            error = "Gamma driver rejected update";
+            return false;
+        }
+        finally
+        {
+            DeleteDC(hdc);
+        }
+    }
+
+    private static ushort[] BuildScaledRamp(ushort[] baseline, double scale)
+    {
+        var ramp = new ushort[baseline.Length];
+        for (int i = 0; i < baseline.Length; i++)
+        {
+            int val = (int)Math.Round(baseline[i] * scale);
+            ramp[i] = (ushort)Math.Clamp(val, 0, 65535);
+        }
+        return ramp;
+    }
+
+    private void RestoreModifiedGammaRamps()
+    {
+        foreach (var kv in _softwarePercents)
+        {
+            if (kv.Value == 100) continue;
+            if (!kv.Key.StartsWith("gamma:", StringComparison.OrdinalIgnoreCase)) continue;
+            string gdiDevice = kv.Key["gamma:".Length..];
+            if (!_baselineGammaRamps.TryGetValue(gdiDevice, out ushort[]? baseline)) continue;
+
+            IntPtr hdc = CreateDC(null, gdiDevice, null, IntPtr.Zero);
+            if (hdc == IntPtr.Zero) continue;
+            try
+            {
+                SetDeviceGammaRamp(hdc, baseline);
+            }
+            catch
+            {
+                // Best-effort restore during shutdown
+            }
+            finally
+            {
+                DeleteDC(hdc);
+            }
         }
     }
 
@@ -421,11 +796,49 @@ internal sealed class DisplayBrightnessService : IDisposable
 
     public void Dispose()
     {
+        if (_disposed) return;
         _disposed = true;
         _pendingWrites.Clear();
+        RestoreModifiedGammaRamps();
     }
 
     private delegate bool MonitorEnumProc(IntPtr hMonitor, IntPtr hdcMonitor, ref Rect lprcMonitor, IntPtr dwData);
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern IntPtr CreateFile(
+        string lpFileName,
+        uint dwDesiredAccess,
+        uint dwShareMode,
+        IntPtr lpSecurityAttributes,
+        uint dwCreationDisposition,
+        uint dwFlagsAndAttributes,
+        IntPtr hTemplateFile);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool DeviceIoControl(
+        IntPtr hDevice,
+        uint dwIoControlCode,
+        byte[]? lpInBuffer,
+        uint nInBufferSize,
+        byte[]? lpOutBuffer,
+        uint nOutBufferSize,
+        out uint lpBytesReturned,
+        IntPtr lpOverlapped);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CloseHandle(IntPtr hObject);
+
+    [DllImport("gdi32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr CreateDC(string? lpszDriver, string lpszDevice, string? lpszOutput, IntPtr lpInitData);
+
+    [DllImport("gdi32.dll")]
+    private static extern bool DeleteDC(IntPtr hdc);
+
+    [DllImport("gdi32.dll", SetLastError = true)]
+    private static extern bool GetDeviceGammaRamp(IntPtr hdc, [Out] ushort[] lpRamp);
+
+    [DllImport("gdi32.dll", SetLastError = true)]
+    private static extern bool SetDeviceGammaRamp(IntPtr hdc, [In] ushort[] lpRamp);
 
     [DllImport("user32.dll")]
     private static extern bool EnumDisplayMonitors(IntPtr hdc, IntPtr lprcClip, MonitorEnumProc lpfnEnum, IntPtr dwData);
@@ -461,9 +874,6 @@ internal sealed class DisplayBrightnessService : IDisposable
         [Out] PhysicalMonitor[] pPhysicalMonitorArray);
 
     [DllImport("dxva2.dll", SetLastError = true)]
-    private static extern bool GetMonitorCapabilities(IntPtr hMonitor, out uint pdwMonitorCapabilities, out uint pdwSupportedColorTemperatures);
-
-    [DllImport("dxva2.dll", SetLastError = true)]
     private static extern bool GetMonitorBrightness(
         IntPtr hMonitor,
         out uint pdwMinimumBrightness,
@@ -472,6 +882,17 @@ internal sealed class DisplayBrightnessService : IDisposable
 
     [DllImport("dxva2.dll", SetLastError = true)]
     private static extern bool SetMonitorBrightness(IntPtr hMonitor, uint dwNewBrightness);
+
+    [DllImport("dxva2.dll", SetLastError = true)]
+    private static extern bool GetVCPFeatureAndVCPFeatureReply(
+        IntPtr hMonitor,
+        byte bVCPCode,
+        out uint pvct,
+        out uint pdwCurrentValue,
+        out uint pdwMaximumValue);
+
+    [DllImport("dxva2.dll", SetLastError = true)]
+    private static extern bool SetVCPFeature(IntPtr hMonitor, byte bVCPCode, uint dwNewValue);
 
     [DllImport("dxva2.dll", SetLastError = true)]
     private static extern bool DestroyPhysicalMonitors(uint dwPhysicalMonitorArraySize, [In] PhysicalMonitor[] pPhysicalMonitorArray);

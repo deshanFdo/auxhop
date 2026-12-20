@@ -10,7 +10,8 @@ internal sealed record LinuxDisplayBrightnessInfo(
     bool IsInternal,
     int BrightnessPercent,
     bool IsSupported,
-    string? UnsupportedReason = null);
+    string? UnsupportedReason = null,
+    bool IsSoftware = false);
 
 /// <summary>
 /// Adjusts internal panel backlights (/sys/class/backlight + brightnessctl) and
@@ -72,8 +73,9 @@ internal sealed class LinuxBrightnessService : IDisposable
             }
         }
 
-        // 2. External monitors via ddcutil (preferred) or xrandr on X11
-        bool addedExternal = false;
+        // 2. External monitors via ddcutil (preferred) or xrandr software fallback on X11
+        int workingDdcCount = 0;
+        var failedDdc = new List<LinuxDisplayBrightnessInfo>();
         if (LinuxCommandRunner.CommandExists("ddcutil"))
         {
             var (code, outStr, _) = LinuxCommandRunner.Run("ddcutil", ["detect", "--brief"], 3500);
@@ -85,7 +87,7 @@ internal sealed class LinuxBrightnessService : IDisposable
                     var (gc, gout, _) = LinuxCommandRunner.Run("ddcutil", ["--display", dispNum, "getvcp", "10", "--brief"], 2500);
                     if (gc == 0 && TryParseDdcGetVcp10(gout, out int cur, out int max) && max > 0)
                     {
-                        addedExternal = true;
+                        workingDdcCount++;
                         int pct = Math.Clamp((int)Math.Round((cur * 100.0) / max), 0, 100);
                         nextTargets[id] = new LinuxDisplayTarget
                         {
@@ -98,14 +100,14 @@ internal sealed class LinuxBrightnessService : IDisposable
                     }
                     else
                     {
-                        addedExternal = true;
-                        result.Add(new LinuxDisplayBrightnessInfo(id, dispName, false, 0, false, "DDC/CI off or unsupported"));
+                        failedDdc.Add(new LinuxDisplayBrightnessInfo(id, dispName, false, 0, false, "Enable DDC/CI in monitor menu"));
                     }
                 }
             }
         }
 
-        if (!addedExternal && !LinuxMusicLauncherService.IsWaylandSession && LinuxCommandRunner.CommandExists("xrandr"))
+        bool addedXrandr = false;
+        if (workingDdcCount == 0 && !LinuxMusicLauncherService.IsWaylandSession && LinuxCommandRunner.CommandExists("xrandr"))
         {
             var (code, outStr, _) = LinuxCommandRunner.Run("xrandr", ["--verbose"], 2500);
             if (code == 0 && !string.IsNullOrWhiteSpace(outStr))
@@ -116,6 +118,7 @@ internal sealed class LinuxBrightnessService : IDisposable
                         || outputName.StartsWith("LVDS", StringComparison.OrdinalIgnoreCase);
                     if (looksInternal && hasInternal) continue;
 
+                    addedXrandr = true;
                     string id = $"xrandr:{outputName}";
                     nextTargets[id] = new LinuxDisplayTarget
                     {
@@ -124,9 +127,14 @@ internal sealed class LinuxBrightnessService : IDisposable
                         DeviceKey = outputName,
                         MaxRaw = 100
                     };
-                    result.Add(new LinuxDisplayBrightnessInfo(id, $"{outputName} (Software)", looksInternal, pct, true));
+                    result.Add(new LinuxDisplayBrightnessInfo(id, outputName, looksInternal, pct, true, null, IsSoftware: true));
                 }
             }
+        }
+
+        if (!addedXrandr && failedDdc.Count > 0)
+        {
+            result.AddRange(failedDdc);
         }
 
         _targets.Clear();

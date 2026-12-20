@@ -6,9 +6,9 @@
 > Don't. AuxHop docks an iOS-inspired Dynamic Island at the top edge of your screen so you can switch AUX, Bluetooth headsets, speakers, and microphones in a single click, without touching a cable.
 
 - **Live Website & Download:** https://auxhop.vercel.app
-- **Windows Download (`v1.8.0`, Self-Contained):** https://auxhop.vercel.app/download
-- **Ubuntu / Debian `.deb` (`v1.8.0`, Self-Contained):** https://auxhop.vercel.app/download-deb
-- **Linux Generic `.tar.gz` (`v1.8.0`):** https://auxhop.vercel.app/download-linux
+- **Windows Download (`v1.8.1`, Self-Contained):** https://auxhop.vercel.app/download
+- **Ubuntu / Debian `.deb` (`v1.8.1`, Self-Contained):** https://auxhop.vercel.app/download-deb
+- **Linux Generic `.tar.gz` (`v1.8.1`):** https://auxhop.vercel.app/download-linux
 - **Architecture Deep Dive:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - **Feature Requests & Bug Reports:** Need a new feature or caught a bug? Let me know at [deshanfernando67@gmail.com](mailto:deshanfernando67@gmail.com?subject=AuxHop%20Feature%20Request%20or%20Bug) or [open an issue](https://github.com/deshanFdo/auxhop/issues).
 
@@ -31,7 +31,7 @@
   - First run automatically creates Desktop & Start Menu shortcuts on Windows; updates verify `SHA-256` against GitHub Releases and auto-launch the new version immediately after patching; and uninstalls cleanly anytime via Windows **Installed Apps**, `sudo apt purge auxhop`, or `--uninstall`.
 - **Connected-Only Bluetooth Battery Rings, Screen Brightness & System Stats**
   - Shows circular gauges strictly for actively connected Bluetooth headsets (`DEVPKEY_Device_IsConnected` + ContainerId matching on Windows; `org.bluez.Battery1` + UPower on Linux) alongside laptop battery, RAM, CPU, and clock.
-  - **Opt-In Per-Display Screen Brightness (Default OFF in Customize / Settings):** Turn on **Screen Brightness Sliders** to reveal per-screen hardware sliders inside Battery & System for built-in laptop panels (`root\wmi` / `/sys/class/backlight` + `brightnessctl`) and external monitors (`dxva2.dll` DDC/CI / `ddcutil` or X11 `xrandr`).
+  - **Opt-In Per-Display Screen Brightness (Default OFF in Customize / Settings):** Turn on **Screen Brightness Sliders** to reveal per-screen hardware sliders inside Battery & System for built-in laptop panels (`\\.\LCD` IOCTL + `root\wmi` / `/sys/class/backlight` + `brightnessctl`) and external monitors (`dxva2.dll` DDC/CI + VCP `0x10` / `ddcutil`), with automatic per-display software gamma (`SetDeviceGammaRamp`) / X11 `xrandr` fallback when DDC/CI is unavailable.
 
 ---
 
@@ -41,7 +41,7 @@ If you need a new feature, headset/app quirk fix, or caught a bug anywhere in Au
 
 - **Email:** [deshanfernando67@gmail.com](mailto:deshanfernando67@gmail.com?subject=AuxHop%20Feedback%20%2F%20Bug%20Report)
 - **GitHub Issues:** https://github.com/deshanFdo/auxhop/issues
-- *(Optional for device/battery bugs)* Run `.\AuxHop-1.8.0.exe --diag` (Windows) or `AuxHop --diag` (Linux) and paste the output in your email or issue.
+- *(Optional for device/battery bugs)* Run `.\AuxHop-1.8.1.exe --diag` (Windows) or `AuxHop --diag` (Linux) and paste the output in your email or issue.
 - **Note on Linux Support:** I work exclusively on Windows (`10/11`) and don't have a personal Linux machine to test every distro, PipeWire, or X11/Wayland environment directly. I built the dedicated `.deb` / `.tar.gz` Linux build specifically for Linux users, so if you catch any errors on Linux, please let me know!
 
 ---
@@ -62,7 +62,7 @@ If you need a new feature, headset/app quirk fix, or caught a bug anywhere in Au
 
 ```powershell
 dotnet publish src/AudioSwitch/AudioSwitch.csproj -c Release -r win-x64 -o dist
-.\dist\AuxHop-1.8.0.exe --diag
+.\dist\AuxHop-1.8.1.exe --diag
 ```
 
 ### Ubuntu / Debian Linux (`linux-x64`)
@@ -72,13 +72,13 @@ dotnet publish src/AudioSwitch.Linux/AudioSwitch.Linux.csproj -c Release -r linu
 python3 packaging/linux/build_packages.py
 
 # Install .deb or standalone tarball:
-sudo apt install ./dist-linux/auxhop_1.8.0_amd64.deb
+sudo apt install ./dist-linux/auxhop_1.8.1_amd64.deb
 ```
 
-### Artifact SHA-256 Checksums (`v1.8.0`)
+### Artifact SHA-256 Checksums (`v1.8.1`)
 
 ```text
-5F923A0027685CBD2153201651673D194B5C4F1FFAAF26A420FBD66F35F88DF6  AuxHop-1.8.0.exe (Windows v1.8.0, 54.1 MB)
-0174A169C5B891412640B9248AFC43923A4D1A3D529698CC6D46D982B582FE84  auxhop_1.8.0_amd64.deb (Linux v1.8.0, 36.3 MB)
-AAA3FF4625B7EDFBBD821A5360225EC89840EB140B63593B27076B2C9C31B607  AuxHop-linux-x64.tar.gz (Linux v1.8.0, 36.3 MB)
+F5EAB2F38097BA4D911022713E4ED4ED8A0005DACAE97D43FC33E63D1C551BB4  AuxHop-1.8.1.exe (Windows v1.8.1, 54.1 MB)
+767783176267C0D66C439413134C756EC5B969B3974D61BC829288C77263465C  auxhop_1.8.1_amd64.deb (Linux v1.8.1, 36.3 MB)
+A5D869F602D754EC15DCEACDFF6502C9B079B2192E0E4B92C11000F41CC8558A  AuxHop-linux-x64.tar.gz (Linux v1.8.1, 36.3 MB)
 ```
