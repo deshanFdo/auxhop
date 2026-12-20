@@ -50,8 +50,8 @@ AuxHop solves desktop audio switching without kernel drivers or virtual audio ca
 
 6. **Opt-In Per-Display Screen Brightness (`DisplayBrightnessService` / `LinuxBrightnessService`)**:
    - Disabled (`ShowScreenBrightness = false`) by default in Customize / Settings. When enabled, populates a live Screen Brightness card inside the **Battery & System** view without cluttering the Audio dock.
-   - Windows uses COM `WbemScripting.SWbemLocator` (`root\wmi`: `WmiMonitorBrightness` / `WmiMonitorBrightnessMethods`) for internal laptop panels and Win32 `dxva2.dll` DDC/CI + `QueryDisplayConfig` display metadata for external monitors.
-   - Linux uses `/sys/class/backlight/*` (`brightnessctl` or sysfs) for laptop backlights plus `ddcutil` or X11 `xrandr --brightness` gamma fallback (`>= 0.15`) for external screens.
+   - Windows uses kernel `\\.\LCD` IOCTL + explicit COM `ExecMethod_` (`root\wmi`: `WmiMonitorBrightness` / `WmiMonitorBrightnessMethods`) for internal laptop panels, Win32 `dxva2.dll` (`GetMonitorBrightness` / VCP `0x10` without gating on `GetMonitorCapabilities`) + `QueryDisplayConfig` display metadata for external monitors, and a per-display GDI `SetDeviceGammaRamp` dimmer fallback (`Dispose()` restores modified baseline ramps) whenever hardware DDC/CI is unavailable.
+   - Linux uses `/sys/class/backlight/*` (`brightnessctl` or sysfs) for laptop backlights plus `ddcutil` or automatic X11 `xrandr --brightness` software fallback (`>= 0.15`) for external screens that do not expose DDC/CI.
 
 7. **In-App Updater (`UpdateService` / `InstallerService`)**:
    - Checks `api.github.com/repos/deshanFdo/auxhop/releases/latest` once at startup (throttled every 6 hours) or manually from **Customize (`⚙`) -> Check**. Downloads over pinned HTTPS GitHub hosts, verifies exact byte length + `SHA-256`, upgrades in-place via `--apply-update` with automatic relaunch, and registers Desktop + Start Menu shortcuts on first run.

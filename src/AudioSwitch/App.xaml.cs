@@ -437,7 +437,7 @@ public partial class App : System.Windows.Application
         Console.WriteLine($"Detected {displays.Count} displays for brightness control:");
         foreach (var d in displays)
         {
-            string typeTag = d.IsInternal ? "Built-in" : "External";
+            string typeTag = d.IsSoftware ? "Soft Dim" : (d.IsInternal ? "Built-in" : "External");
             string status = d.IsSupported ? $"{d.BrightnessPercent}%" : $"Unsupported ({d.UnsupportedReason ?? "unknown"})";
             Console.WriteLine($"  [{typeTag}] {d.Name} ({d.Id}) | {status}");
         }

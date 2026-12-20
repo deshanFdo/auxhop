@@ -3013,7 +3013,7 @@ public partial class MainWindow : Window
                 {
                     Id = d.Id,
                     Name = d.Name,
-                    KindLabel = d.IsInternal ? "Built-in" : "External",
+                    KindLabel = d.IsSoftware ? "Soft Dim" : (d.IsInternal ? "Built-in" : "External"),
                     IsSupported = d.IsSupported,
                     UnsupportedReason = d.UnsupportedReason
                 };
