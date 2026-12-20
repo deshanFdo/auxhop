@@ -32,10 +32,45 @@ public partial class MainWindow : Window
         public string DisplayText { get; init; } = string.Empty;
     }
 
+    private sealed class LinuxDisplayRowVm : System.ComponentModel.INotifyPropertyChanged
+    {
+        private int _brightnessPercent;
+        private string _percentText = "0%";
+
+        public string Id { get; init; } = string.Empty;
+        public string Name { get; init; } = string.Empty;
+        public string KindLabel { get; init; } = string.Empty;
+        public bool IsSupported { get; init; }
+        public bool IsUnsupported => !IsSupported;
+        public string? UnsupportedReason { get; init; }
+
+        public int BrightnessPercent
+        {
+            get => _brightnessPercent;
+            set
+            {
+                int clamped = Math.Clamp(value, 0, 100);
+                if (_brightnessPercent == clamped && !string.IsNullOrEmpty(_percentText)) return;
+                _brightnessPercent = clamped;
+                _percentText = $"{clamped}%";
+                PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(BrightnessPercent)));
+                PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(PercentText)));
+            }
+        }
+
+        public string PercentText => _percentText;
+
+        public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
+    }
+
     private readonly PipeWireAudioService _audio = new();
     private readonly MprisMediaService _mpris = new();
     private readonly LinuxMusicLauncherService _launcher = new();
     private readonly LinuxTelemetryService _telemetry = new();
+    private readonly LinuxBrightnessService _brightness = new();
+    private List<LinuxDisplayRowVm> _displayRows = new();
+    private bool _displayRefreshInFlight;
+    private bool _isUpdatingDisplaySliders;
     private readonly DispatcherTimer _collapseTimer = new();
     private readonly DispatcherTimer _telemetryTimer = new();
     private readonly DispatcherTimer _dragSaveTimer = new();
@@ -105,13 +140,20 @@ public partial class MainWindow : Window
             _isUpdatingUi = true;
             AutoMuteCheck.IsChecked = _settings.MuteInactiveDevices;
             HideMusicCheck.IsChecked = _settings.HideMusicToTray;
+            ShowBrightnessCheck.IsChecked = _settings.ShowScreenBrightness;
+            DisplaysBrightnessCard.IsVisible = _settings.ShowScreenBrightness;
             DelaySlider.Value = _settings.SyncDelayMs;
             DelayLabel.Text = $"{_settings.SyncDelayMs} ms";
             _isUpdatingUi = false;
 
             var ver = typeof(MainWindow).Assembly.GetName().Version;
-            string verLabel = ver is { Major: > 0 } ? $"{ver.Major}.{ver.Minor}.{Math.Max(0, ver.Build)}" : "1.7.0";
+            string verLabel = ver is { Major: > 0 } ? $"{ver.Major}.{ver.Minor}.{Math.Max(0, ver.Build)}" : "1.8.0";
             StatusBanner.Text = $"AuxHop Linux v{verLabel}";
+
+            if (_settings.ShowScreenBrightness)
+            {
+                _ = RefreshDisplaysBrightnessAsync();
+            }
 
             _mpris.SetPreferredProvider(_settings.UseYouTubeMusicDefault);
             _mpris.StartMonitoring();
@@ -159,6 +201,7 @@ public partial class MainWindow : Window
         {
             _audio.StopMirror();
             _audio.Dispose();
+            _brightness.Dispose();
             _mpris.Dispose();
             _collapseTimer.Stop();
             _telemetryTimer.Stop();
@@ -348,7 +391,14 @@ public partial class MainWindow : Window
         NavMediaBtn.Foreground = page == IslandPage.Media ? Brushes.White : SolidColorBrush.Parse("#94A3B8");
         NavBatteryBtn.Foreground = page == IslandPage.Battery ? Brushes.White : SolidColorBrush.Parse("#94A3B8");
 
-        if (page == IslandPage.Battery) RefreshTelemetry();
+        if (page == IslandPage.Battery)
+        {
+            RefreshTelemetry();
+            if (_settings.ShowScreenBrightness)
+            {
+                _ = RefreshDisplaysBrightnessAsync();
+            }
+        }
     }
 
     private void SubOutputs_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => SwitchSubTab(AudioSubTab.Outputs);
@@ -848,7 +898,95 @@ public partial class MainWindow : Window
         if (_isUpdatingUi) return;
         _settings.MuteInactiveDevices = AutoMuteCheck.IsChecked == true;
         _settings.HideMusicToTray = HideMusicCheck.IsChecked == true;
+        _settings.ShowScreenBrightness = ShowBrightnessCheck.IsChecked == true;
         _settings.Save();
+
+        DisplaysBrightnessCard.IsVisible = _settings.ShowScreenBrightness;
+        if (_settings.ShowScreenBrightness)
+        {
+            _ = RefreshDisplaysBrightnessAsync();
+        }
+        else
+        {
+            _displayRows = new List<LinuxDisplayRowVm>();
+            DisplaysBrightnessList.ItemsSource = null;
+        }
+    }
+
+    private async Task RefreshDisplaysBrightnessAsync()
+    {
+        if (!_settings.ShowScreenBrightness)
+        {
+            DisplaysBrightnessCard.IsVisible = false;
+            return;
+        }
+
+        DisplaysBrightnessCard.IsVisible = true;
+        if (_displayRefreshInFlight) return;
+        _displayRefreshInFlight = true;
+        try
+        {
+            var items = await Task.Run(() => _brightness.GetDisplays());
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                if (!_settings.ShowScreenBrightness) return;
+                var rows = items.Select(d =>
+                {
+                    var vm = new LinuxDisplayRowVm
+                    {
+                        Id = d.Id,
+                        Name = d.Name,
+                        KindLabel = d.IsInternal ? "Built-in" : "External",
+                        IsSupported = d.IsSupported,
+                        UnsupportedReason = d.UnsupportedReason
+                    };
+                    vm.BrightnessPercent = d.BrightnessPercent;
+                    return vm;
+                }).ToList();
+
+                _isUpdatingDisplaySliders = true;
+                try
+                {
+                    _displayRows = rows;
+                    DisplaysBrightnessList.ItemsSource = _displayRows;
+                    NoDisplaysText.IsVisible = rows.Count == 0;
+                }
+                finally
+                {
+                    _isUpdatingDisplaySliders = false;
+                }
+            });
+        }
+        finally
+        {
+            _displayRefreshInFlight = false;
+        }
+    }
+
+    private void RefreshDisplaysBtn_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        _ = RefreshDisplaysBrightnessAsync();
+    }
+
+    private void DisplayBrightnessSlider_ValueChanged(object? sender, Avalonia.Controls.Primitives.RangeBaseValueChangedEventArgs e)
+    {
+        if (_isUpdatingDisplaySliders || _isUpdatingUi) return;
+        if (sender is not Slider slider || slider.Tag is not string id || string.IsNullOrWhiteSpace(id)) return;
+
+        int pct = (int)Math.Round(e.NewValue);
+        var row = _displayRows.FirstOrDefault(r => string.Equals(r.Id, id, StringComparison.Ordinal));
+        if (row != null)
+        {
+            row.BrightnessPercent = pct;
+        }
+
+        _brightness.QueueSetBrightness(id, pct, (_, ok, err) =>
+        {
+            if (!ok && !string.IsNullOrWhiteSpace(err))
+            {
+                Dispatcher.UIThread.Post(() => StatusBanner.Text = $"Brightness: {err}");
+            }
+        });
     }
 
     private void UninstallBtn_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e)

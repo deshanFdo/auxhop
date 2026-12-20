@@ -48,5 +48,10 @@ AuxHop solves desktop audio switching without kernel drivers or virtual audio ca
    - When resting in `ThinLine` while music plays, `AlbumColorExtractor` extracts the dominant saturated hue from the active album artwork (`24`-bucket weighted HSV histogram) and `BackgroundPeakSampler` (`IAudioMeterInformation.GetPeakValue`) scales the center-origin beam outward toward both left and right sides in sync with live sound.
    - The moment audio pauses, playback stops, or reduced motion is active, `_peakSampler` parks on a `ManualResetEventSlim`, all timers stop, and CPU returns to ~0%.
 
-6. **In-App Updater (`UpdateService` / `InstallerService`)**:
+6. **Opt-In Per-Display Screen Brightness (`DisplayBrightnessService` / `LinuxBrightnessService`)**:
+   - Disabled (`ShowScreenBrightness = false`) by default in Customize / Settings. When enabled, populates a live Screen Brightness card inside the **Battery & System** view without cluttering the Audio dock.
+   - Windows uses COM `WbemScripting.SWbemLocator` (`root\wmi`: `WmiMonitorBrightness` / `WmiMonitorBrightnessMethods`) for internal laptop panels and Win32 `dxva2.dll` DDC/CI + `QueryDisplayConfig` display metadata for external monitors.
+   - Linux uses `/sys/class/backlight/*` (`brightnessctl` or sysfs) for laptop backlights plus `ddcutil` or X11 `xrandr --brightness` gamma fallback (`>= 0.15`) for external screens.
+
+7. **In-App Updater (`UpdateService` / `InstallerService`)**:
    - Checks `api.github.com/repos/deshanFdo/auxhop/releases/latest` once at startup (throttled every 6 hours) or manually from **Customize (`⚙`) -> Check**. Downloads over pinned HTTPS GitHub hosts, verifies exact byte length + `SHA-256`, upgrades in-place via `--apply-update` with automatic relaunch, and registers Desktop + Start Menu shortcuts on first run.

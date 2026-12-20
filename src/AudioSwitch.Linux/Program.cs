@@ -66,7 +66,7 @@ internal static class Program
         var v = typeof(Program).Assembly.GetName().Version;
         if (v is { Major: > 0 })
             return $"{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}";
-        return "1.7.0";
+        return "1.8.0";
     }
 
     private static void PrintUsage()
@@ -110,5 +110,15 @@ internal static class Program
         using var mpris = new MprisMediaService();
         var buses = mpris.ListMprisBusNames();
         Console.WriteLine($"Detected {buses.Count} active MPRIS players: {string.Join(", ", buses)}");
+
+        using var dispSvc = new LinuxBrightnessService();
+        var displays = dispSvc.GetDisplays();
+        Console.WriteLine($"Detected {displays.Count} displays for brightness control:");
+        foreach (var d in displays)
+        {
+            string typeTag = d.IsInternal ? "Built-in" : "External";
+            string status = d.IsSupported ? $"{d.BrightnessPercent}%" : $"Unsupported ({d.UnsupportedReason ?? "unknown"})";
+            Console.WriteLine($"  [{typeTag}] {d.Name} ({d.Id}) | {status}");
+        }
     }
 }

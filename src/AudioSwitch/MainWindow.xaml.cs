@@ -39,6 +39,7 @@ public partial class MainWindow : Window
     private readonly AudioMirrorService _mirror = new();
     private readonly BackgroundPeakSampler _peakSampler = new();
     private readonly SystemStatusService _telemetry = new();
+    private readonly DisplayBrightnessService _brightness = new();
     private readonly MediaPlayerService _media = new();
     private IslandSettings _settings = new();
     private bool _isCustomizing;
@@ -63,6 +64,44 @@ public partial class MainWindow : Window
         public required double Percent { get; init; }
         public required string PercentText { get; init; }
     }
+
+    private sealed class DisplayBrightnessRow : System.ComponentModel.INotifyPropertyChanged
+    {
+        private int _brightnessPercent;
+        private string _percentText = "0%";
+
+        public required string Id { get; init; }
+        public required string Name { get; init; }
+        public required string KindLabel { get; init; }
+        public required bool IsSupported { get; init; }
+        public string? UnsupportedReason { get; init; }
+
+        public Visibility SliderVisibility => IsSupported ? Visibility.Visible : Visibility.Collapsed;
+        public Visibility UnsupportedVisibility => IsSupported ? Visibility.Collapsed : Visibility.Visible;
+
+        public int BrightnessPercent
+        {
+            get => _brightnessPercent;
+            set
+            {
+                int clamped = Math.Clamp(value, 0, 100);
+                if (_brightnessPercent == clamped && !string.IsNullOrEmpty(_percentText)) return;
+                _brightnessPercent = clamped;
+                _percentText = $"{clamped}%";
+                PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(BrightnessPercent)));
+                PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(PercentText)));
+            }
+        }
+
+        public string PercentText => _percentText;
+
+        public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
+    }
+
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<Slider, object> _attachedDisplaySliders = new();
+    private List<DisplayBrightnessRow> _displayRows = new();
+    private bool _displayRefreshInFlight;
+    private bool _isUpdatingDisplaySliders;
 
     private MediaSessionSnapshot _lastMedia = new(false, string.Empty, string.Empty, string.Empty, false, null, TimeSpan.Zero, TimeSpan.Zero, DateTimeOffset.MinValue, 1.0);
     private bool _telemetryRefreshInFlight;
@@ -379,6 +418,7 @@ public partial class MainWindow : Window
             _lyricsPrewarmCts?.Cancel();
             _lyrics.Dispose();
             _updater.Dispose();
+            _brightness.Dispose();
             _media.Dispose();
             _peakSampler.OutputAudioActivityChanged -= OnOutputAudioActivityChanged;
             _peakSampler.Dispose();
@@ -487,6 +527,10 @@ public partial class MainWindow : Window
             {
                 SnapToCurrentScreenTopCenter(animate: false);
                 EnsureTopmostNoActivate();
+                if (msg == WmDisplayChange && _settings.ShowScreenBrightness)
+                {
+                    _ = RefreshDisplaysBrightnessAsync();
+                }
             });
         }
 
@@ -2192,7 +2236,7 @@ public partial class MainWindow : Window
     {
         var pages = new List<IslandPage> { IslandPage.Audio };
         if (_settings.ShowMediaPlayer) pages.Add(IslandPage.Media);
-        if (_settings.ShowLaptopBattery) pages.Add(IslandPage.Battery);
+        if (_settings.ShowLaptopBattery || _settings.ShowScreenBrightness) pages.Add(IslandPage.Battery);
         return pages;
     }
 
@@ -2248,6 +2292,10 @@ public partial class MainWindow : Window
         if (target == IslandPage.Battery)
         {
             _ = RefreshTelemetryAsync();
+            if (_settings.ShowScreenBrightness)
+            {
+                _ = RefreshDisplaysBrightnessAsync();
+            }
         }
         else if (target == IslandPage.Media)
         {
@@ -2941,6 +2989,100 @@ public partial class MainWindow : Window
         }
     }
 
+    private async Task RefreshDisplaysBrightnessAsync()
+    {
+        if (!_settings.ShowScreenBrightness)
+        {
+            DisplaysBrightnessCard.Visibility = Visibility.Collapsed;
+            _displayRows = new List<DisplayBrightnessRow>();
+            DisplaysBrightnessList.ItemsSource = null;
+            return;
+        }
+
+        DisplaysBrightnessCard.Visibility = Visibility.Visible;
+        if (_displayRefreshInFlight) return;
+        _displayRefreshInFlight = true;
+        try
+        {
+            var items = await Task.Run(() => _brightness.GetDisplays());
+            if (!IsLoaded || !_settings.ShowScreenBrightness) return;
+
+            var rows = items.Select(d =>
+            {
+                var row = new DisplayBrightnessRow
+                {
+                    Id = d.Id,
+                    Name = d.Name,
+                    KindLabel = d.IsInternal ? "Built-in" : "External",
+                    IsSupported = d.IsSupported,
+                    UnsupportedReason = d.UnsupportedReason
+                };
+                row.BrightnessPercent = d.BrightnessPercent;
+                return row;
+            }).ToList();
+
+            _isUpdatingDisplaySliders = true;
+            try
+            {
+                _displayRows = rows;
+                DisplaysBrightnessList.ItemsSource = _displayRows;
+                NoDisplaysText.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+                if (rows.Count == 0)
+                {
+                    NoDisplaysText.Text = "No adjustable displays detected.";
+                }
+            }
+            finally
+            {
+                _isUpdatingDisplaySliders = false;
+            }
+
+            if (_activePage == IslandPage.Battery && _state == IslandState.ExpandedDeck && !_isCustomizing)
+            {
+                SpringExpandedHeightToFit();
+            }
+        }
+        finally
+        {
+            _displayRefreshInFlight = false;
+        }
+    }
+
+    private void RefreshDisplaysBtn_Click(object sender, RoutedEventArgs e)
+    {
+        _ = RefreshDisplaysBrightnessAsync();
+    }
+
+    private void DisplayBrightnessSlider_Loaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is Slider slider && !_attachedDisplaySliders.TryGetValue(slider, out _))
+        {
+            _attachedDisplaySliders.Add(slider, new object());
+            AttachContinuousDragSlider(slider);
+        }
+    }
+
+    private void DisplayBrightnessSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_isUpdatingDisplaySliders || _isUpdatingUi) return;
+        if (sender is not Slider slider || slider.Tag is not string displayId || string.IsNullOrWhiteSpace(displayId)) return;
+
+        int pct = (int)Math.Round(e.NewValue);
+        var row = _displayRows.FirstOrDefault(r => string.Equals(r.Id, displayId, StringComparison.Ordinal));
+        if (row != null)
+        {
+            row.BrightnessPercent = pct;
+        }
+
+        _brightness.QueueSetBrightness(displayId, pct, (_, ok, err) =>
+        {
+            if (!ok && !string.IsNullOrWhiteSpace(err))
+            {
+                Dispatcher.BeginInvoke(() => SetStatus($"Display brightness: {err}"));
+            }
+        });
+    }
+
     private void UpdateMediaUi(MediaSessionSnapshot snap)
     {
         _lastMedia = snap;
@@ -3227,6 +3369,7 @@ public partial class MainWindow : Window
             OptLaptopBatCheck.IsChecked = _settings.ShowLaptopBattery;
             OptBtBatCheck.IsChecked = _settings.ShowBluetoothBatteries;
             OptSysStatsCheck.IsChecked = _settings.ShowSystemStats;
+            OptBrightnessCheck.IsChecked = _settings.ShowScreenBrightness;
             OptSpeakersCheck.IsChecked = _settings.ShowSpeakersCard;
             OptMultiOutputCheck.IsChecked = _settings.ShowMultiOutput;
             OptPillEqCheck.IsChecked = _settings.ShowPillEqualizer;
@@ -3248,6 +3391,14 @@ public partial class MainWindow : Window
         EqWrap1.Visibility = _settings.ShowPillEqualizer ? Visibility.Visible : Visibility.Collapsed;
         EqWrap2.Visibility = _settings.ShowPillEqualizer ? Visibility.Visible : Visibility.Collapsed;
         EqWrap3.Visibility = _settings.ShowPillEqualizer ? Visibility.Visible : Visibility.Collapsed;
+
+        bool hasTelemetryContent = _settings.ShowLaptopBattery || _settings.ShowBluetoothBatteries || _settings.ShowSystemStats;
+        BatteryTelemetryCard.Visibility = hasTelemetryContent ? Visibility.Visible : Visibility.Collapsed;
+        DisplaysBrightnessCard.Visibility = _settings.ShowScreenBrightness ? Visibility.Visible : Visibility.Collapsed;
+        if (_settings.ShowScreenBrightness)
+        {
+            _ = RefreshDisplaysBrightnessAsync();
+        }
 
         var enabled = GetEnabledPages();
         if (!enabled.Contains(_activePage))
@@ -3313,6 +3464,7 @@ public partial class MainWindow : Window
         _settings.ShowLaptopBattery = OptLaptopBatCheck.IsChecked == true;
         _settings.ShowBluetoothBatteries = OptBtBatCheck.IsChecked == true;
         _settings.ShowSystemStats = OptSysStatsCheck.IsChecked == true;
+        _settings.ShowScreenBrightness = OptBrightnessCheck.IsChecked == true;
         _settings.ShowSpeakersCard = OptSpeakersCheck.IsChecked == true;
         _settings.ShowMultiOutput = OptMultiOutputCheck.IsChecked == true;
         _settings.ShowPillEqualizer = OptPillEqCheck.IsChecked == true;
