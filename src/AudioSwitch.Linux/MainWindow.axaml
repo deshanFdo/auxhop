@@ -98,10 +98,14 @@
                         Padding="12,10">
                     <StackPanel Spacing="8">
                         <!-- Header (drag anywhere here to reposition) -->
-                        <Grid ColumnDefinitions="*,Auto,Auto"
+                        <Grid x:Name="HeaderDragBar"
+                              ColumnDefinitions="*,Auto,Auto"
                               Background="#01000000"
                               Cursor="SizeAll"
-                              PointerPressed="HeaderDrag_PointerPressed">
+                              PointerPressed="HeaderDrag_PointerPressed"
+                              PointerMoved="HeaderDrag_PointerMoved"
+                              PointerReleased="HeaderDrag_PointerReleased"
+                              PointerCaptureLost="HeaderDrag_PointerCaptureLost">
                             <StackPanel VerticalAlignment="Center">
                                 <TextBlock Text="AuxHop" FontSize="13.5" FontWeight="Bold" Foreground="#F8FAFC"/>
                                 <TextBlock x:Name="HeaderSubText" Text="PipeWire • Dynamic Island (drag to move)" FontSize="10" Foreground="#94A3B8" TextTrimming="CharacterEllipsis"/>
@@ -393,7 +397,7 @@
                                     <CheckBox x:Name="HideMusicCheck" Grid.Column="1" IsChecked="True" Content="Hide music to tray" FontSize="10" IsCheckedChanged="SettingsCheck_Changed"/>
                                 </Grid>
                                 <CheckBox x:Name="ShowBrightnessCheck" IsChecked="False" Content="Screen brightness sliders (Battery tab)" FontSize="10" IsCheckedChanged="SettingsCheck_Changed"/>
-                                <TextBlock x:Name="StatusBanner" Text="AuxHop Linux v1.8.1" FontSize="9.5" Foreground="#93C5FD" TextTrimming="CharacterEllipsis"/>
+                                <TextBlock x:Name="StatusBanner" Text="AuxHop Linux v1.8.2" FontSize="9.5" Foreground="#93C5FD" TextTrimming="CharacterEllipsis"/>
                             </StackPanel>
                         </Border>
                     </StackPanel>
