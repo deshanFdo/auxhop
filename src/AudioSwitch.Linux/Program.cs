@@ -66,7 +66,7 @@ internal static class Program
         var v = typeof(Program).Assembly.GetName().Version;
         if (v is { Major: > 0 })
             return $"{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}";
-        return "1.8.1";
+        return "1.8.2";
     }
 
     private static void PrintUsage()
@@ -83,7 +83,12 @@ internal static class Program
 
     private static void RunDiagnostics()
     {
-        Console.WriteLine($"AuxHop Linux v{AppVersion} | Session={Environment.GetEnvironmentVariable("XDG_SESSION_TYPE") ?? "unknown"}");
+        string session = Environment.GetEnvironmentVariable("XDG_SESSION_TYPE") ?? "unknown";
+        string disp = Environment.GetEnvironmentVariable("DISPLAY") ?? "unset";
+        string wayland = Environment.GetEnvironmentVariable("WAYLAND_DISPLAY") ?? "unset";
+        string desktop = Environment.GetEnvironmentVariable("XDG_CURRENT_DESKTOP") ?? "unknown";
+        var linuxSettings = LinuxSettings.Load();
+        Console.WriteLine($"AuxHop Linux v{AppVersion} | Session={session} | Desktop={desktop} | DISPLAY={disp} | WAYLAND={wayland} | DockAnchor={linuxSettings.DockAnchor}");
 
         var audio = new PipeWireAudioService();
         var sinks = audio.GetSinks();

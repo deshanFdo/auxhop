@@ -6,9 +6,9 @@
 > Don't. AuxHop docks an iOS-inspired Dynamic Island at the top edge of your screen so you can switch AUX, Bluetooth headsets, speakers, and microphones in a single click, without touching a cable.
 
 - **Live Website & Download:** https://auxhop.vercel.app
-- **Windows Download (`v1.8.1`, Self-Contained):** https://auxhop.vercel.app/download
-- **Ubuntu / Debian `.deb` (`v1.8.1`, Self-Contained):** https://auxhop.vercel.app/download-deb
-- **Linux Generic `.tar.gz` (`v1.8.1`):** https://auxhop.vercel.app/download-linux
+- **Windows Download (`v1.8.2`, Self-Contained):** https://auxhop.vercel.app/download
+- **Ubuntu / Debian `.deb` (`v1.8.2`, Self-Contained):** https://auxhop.vercel.app/download-deb
+- **Linux Generic `.tar.gz` (`v1.8.2`):** https://auxhop.vercel.app/download-linux
 - **Architecture Deep Dive:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - **Feature Requests & Bug Reports:** Need a new feature or caught a bug? Let me know at [deshanfernando67@gmail.com](mailto:deshanfernando67@gmail.com?subject=AuxHop%20Feature%20Request%20or%20Bug) or [open an issue](https://github.com/deshanFdo/auxhop/issues).
 
@@ -19,7 +19,7 @@
 - **3-Stage Tactile Top-Edge Dock + Audio-Reactive Resting Bar**
   - **Rest (`~0%` idle CPU when paused):** Top-edge bar adopts your active song's album-art dominant color and expands outward from center toward both sides in sync with live audio peaks (`IAudioMeterInformation`), parking at `~0%` CPU the instant playback pauses.
   - **Hover (`308×36 px` matte telemetry bar):** Clean `#0D0D0E` hardware strip showing active route glyph, single vermilion `#FF4D29` status indicator, monochrome EQ bars, mini battery gauges, or active track progress.
-  - **Click / Slide (`348 px` machined rack dock):** Unified `1px` rack-divided layout with a **Quick Swap** header button, **Lock** pin toggle, and drag-to-reposition / edge anchor presets (`Center`, `Left`, `Right`, `Bottom`) on Linux (plus Wayland/X11 compositor IPC via `wmctrl`/`xdotool`/`swaymsg`/`hyprctl`) to switch cleanly between **Audio** (`Outputs`, `Microphones`, `Apps`), **Media (Spotify / YT Music)**, and **Power & System**.
+  - **Click / Slide (`348 px` machined rack dock):** Unified `1px` rack-divided layout with a **Quick Swap** header button, **Lock** pin toggle, and pointer-capture drag-to-reposition / edge anchor presets (`Center`, `Left`, `Right`, `Bottom`) on Linux (direct `libX11.so.6` dock hints, post-map `XMoveWindow`, auto `override_redirect` fallback, plus Wayland/X11 compositor IPC via `wmctrl`/`xdotool`/`swaymsg`/`hyprctl`) to switch cleanly between **Audio** (`Outputs`, `Microphones`, `Apps`), **Media (Spotify / YT Music)**, and **Power & System**.
 - **Customizable Surface Themes & Signal Accents (`Customize ⚙`):** Switch live between **Matte Obsidian**, **Pure OLED**, **Warm Braun (Light)**, and **Graphite Studio** finishes with **Vermilion**, **Phosphor Green**, **Amber**, **Cobalt**, or **Monochrome** accents across the dock, setup UI, and tray menu.
 - **Zero-Unplug Output & Microphone Switching**
   - Sub-millisecond playback and capture switching between **3.5mm AUX Wired Headphones**, **Bluetooth Headsets**, and **Laptop Speakers** (`IPolicyConfig` Core Audio COM on Windows; PipeWire/PulseAudio `pactl` on Linux) with optional idle-device auto-mute and per-device gain sliders.
@@ -41,7 +41,7 @@ If you need a new feature, headset/app quirk fix, or caught a bug anywhere in Au
 
 - **Email:** [deshanfernando67@gmail.com](mailto:deshanfernando67@gmail.com?subject=AuxHop%20Feedback%20%2F%20Bug%20Report)
 - **GitHub Issues:** https://github.com/deshanFdo/auxhop/issues
-- *(Optional for device/battery bugs)* Run `.\AuxHop-1.8.1.exe --diag` (Windows) or `AuxHop --diag` (Linux) and paste the output in your email or issue.
+- *(Optional for device/battery bugs)* Run `.\AuxHop-1.8.2.exe --diag` (Windows) or `AuxHop --diag` (Linux) and paste the output in your email or issue.
 - **Note on Linux Support:** I work exclusively on Windows (`10/11`) and don't have a personal Linux machine to test every distro, PipeWire, or X11/Wayland environment directly. I built the dedicated `.deb` / `.tar.gz` Linux build specifically for Linux users, so if you catch any errors on Linux, please let me know!
 
 ---
@@ -62,7 +62,7 @@ If you need a new feature, headset/app quirk fix, or caught a bug anywhere in Au
 
 ```powershell
 dotnet publish src/AudioSwitch/AudioSwitch.csproj -c Release -r win-x64 -o dist
-.\dist\AuxHop-1.8.1.exe --diag
+.\dist\AuxHop-1.8.2.exe --diag
 ```
 
 ### Ubuntu / Debian Linux (`linux-x64`)
@@ -72,13 +72,13 @@ dotnet publish src/AudioSwitch.Linux/AudioSwitch.Linux.csproj -c Release -r linu
 python3 packaging/linux/build_packages.py
 
 # Install .deb or standalone tarball:
-sudo apt install ./dist-linux/auxhop_1.8.1_amd64.deb
+sudo apt install ./dist-linux/auxhop_1.8.2_amd64.deb
 ```
 
-### Artifact SHA-256 Checksums (`v1.8.1`)
+### Artifact SHA-256 Checksums (`v1.8.2`)
 
 ```text
-F5EAB2F38097BA4D911022713E4ED4ED8A0005DACAE97D43FC33E63D1C551BB4  AuxHop-1.8.1.exe (Windows v1.8.1, 54.1 MB)
-767783176267C0D66C439413134C756EC5B969B3974D61BC829288C77263465C  auxhop_1.8.1_amd64.deb (Linux v1.8.1, 36.3 MB)
-A5D869F602D754EC15DCEACDFF6502C9B079B2192E0E4B92C11000F41CC8558A  AuxHop-linux-x64.tar.gz (Linux v1.8.1, 36.3 MB)
+6A7938BD38328D05260FA66539402F4FBADAAA52C10D9BD1DE857E522036E48B  AuxHop-1.8.2.exe (Windows v1.8.2, 54.1 MB)
+E93A210AEC377848285AB57D11CAC41D3AB499DB7A28A72634525F58F03F2816  auxhop_1.8.2_amd64.deb (Linux v1.8.2, 36.3 MB)
+7C6172F2B57A99CBFDE9C3EA1794601809FDEA6C9611E5E9206EEF21819ADD2C  AuxHop-linux-x64.tar.gz (Linux v1.8.2, 36.3 MB)
 ```

@@ -81,6 +81,10 @@ public partial class MainWindow : Window
     private AudioSubTab _subTab = AudioSubTab.Outputs;
     private bool _isOpened;
     private bool _isUserDragging;
+    private bool _isPointerDragActive;
+    private PixelPoint _dragStartPointerRoot;
+    private PixelPoint _dragStartWindowOrigin;
+    private PixelPoint _lastDraggedPoint;
     private PixelPoint? _lastProgrammaticPosition;
 
     private IReadOnlyList<LinuxAudioEndpoint> _sinks = Array.Empty<LinuxAudioEndpoint>();
@@ -147,7 +151,7 @@ public partial class MainWindow : Window
             _isUpdatingUi = false;
 
             var ver = typeof(MainWindow).Assembly.GetName().Version;
-            string verLabel = ver is { Major: > 0 } ? $"{ver.Major}.{ver.Minor}.{Math.Max(0, ver.Build)}" : "1.8.1";
+            string verLabel = ver is { Major: > 0 } ? $"{ver.Major}.{ver.Minor}.{Math.Max(0, ver.Build)}" : "1.8.2";
             StatusBanner.Text = $"AuxHop Linux v{verLabel}";
 
             if (_settings.ShowScreenBrightness)
@@ -158,15 +162,19 @@ public partial class MainWindow : Window
             _mpris.SetPreferredProvider(_settings.UseYouTubeMusicDefault);
             _mpris.StartMonitoring();
             _audio.StartMonitoring();
-            ApplyDockPlacement(sendCompositorHints: true);
+            ApplyDockPlacement(sendCompositorHints: true, allowOverrideRedirectFallback: false);
             DispatcherTimer.RunOnce(() =>
             {
-                if (_isOpened && !_isUserDragging) ApplyDockPlacement(sendCompositorHints: true);
+                if (_isOpened && !_isUserDragging) ApplyDockPlacement(sendCompositorHints: true, allowOverrideRedirectFallback: false);
             }, TimeSpan.FromMilliseconds(75));
             DispatcherTimer.RunOnce(() =>
             {
-                if (_isOpened && !_isUserDragging) ApplyDockPlacement(sendCompositorHints: true);
-            }, TimeSpan.FromMilliseconds(320));
+                if (_isOpened && !_isUserDragging) ApplyDockPlacement(sendCompositorHints: true, allowOverrideRedirectFallback: true);
+            }, TimeSpan.FromMilliseconds(260));
+            DispatcherTimer.RunOnce(() =>
+            {
+                if (_isOpened && !_isUserDragging) ApplyDockPlacement(sendCompositorHints: true, allowOverrideRedirectFallback: false);
+            }, TimeSpan.FromMilliseconds(650));
             RefreshDevices();
             UpdateMusicProviderButtons();
             UpdateAnchorButtons();
@@ -176,7 +184,7 @@ public partial class MainWindow : Window
         {
             if (_isOpened && !_isUserDragging)
             {
-                ApplyDockPlacement(sendCompositorHints: false);
+                ApplyDockPlacement(sendCompositorHints: true, allowOverrideRedirectFallback: false);
             }
         };
 
@@ -212,13 +220,29 @@ public partial class MainWindow : Window
     public void PrepareInitialPlacement()
     {
         _settings = LinuxSettings.Load();
-        ApplyDockPlacement(sendCompositorHints: false);
+        var anchor = LinuxWindowPlacementService.ParseAnchor(_settings.DockAnchor);
+        var target = LinuxWindowPlacementService.ComputeTargetPoint(
+            Screens,
+            Width,
+            14,
+            anchor,
+            _settings.CustomPosX,
+            _settings.CustomPosY);
+
+        if (target is not { } pt) return;
+
+        _lastProgrammaticPosition = pt;
+        Position = pt;
+        IntPtr xid = TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
+        LinuxWindowPlacementService.PreparePreMapHints(xid, pt);
     }
 
     public void ExpandToDeckFromTray()
     {
         Activate();
         SetState(IslandState.ExpandedDeck);
+        IntPtr xid = TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
+        LinuxWindowPlacementService.EnsureKeyboardFocusIfOverrideRedirect(xid);
     }
 
     public void ToggleOpenOrCollapse()
@@ -242,7 +266,7 @@ public partial class MainWindow : Window
         RefreshDevices();
     }
 
-    private void ApplyDockPlacement(bool sendCompositorHints)
+    private void ApplyDockPlacement(bool sendCompositorHints, bool allowOverrideRedirectFallback = false)
     {
         var anchor = LinuxWindowPlacementService.ParseAnchor(_settings.DockAnchor);
         double logicalH = Bounds.Height > 1 ? Bounds.Height : 14;
@@ -258,6 +282,8 @@ public partial class MainWindow : Window
 
         _lastProgrammaticPosition = pt;
         Position = pt;
+        IntPtr xid = TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
+        LinuxWindowPlacementService.ApplyNativePlacement(xid, pt, allowOverrideRedirectFallback);
         if (sendCompositorHints)
         {
             LinuxWindowPlacementService.ApplyCompositorPlacementAsync(pt, force: true);
@@ -271,7 +297,7 @@ public partial class MainWindow : Window
         _settings.CustomPosY = null;
         _settings.Save();
         UpdateAnchorButtons();
-        ApplyDockPlacement(sendCompositorHints: true);
+        ApplyDockPlacement(sendCompositorHints: true, allowOverrideRedirectFallback: false);
     }
 
     private void UpdateAnchorButtons()
@@ -307,9 +333,76 @@ public partial class MainWindow : Window
     {
         if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
         _isUserDragging = true;
+
+        IntPtr xid = TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
+        if (!LinuxWindowPlacementService.IsTilingWaylandCompositor() &&
+            LinuxWindowPlacementService.TryGetPointerAndWindowOrigin(xid, out var ptrRoot, out var winOrigin))
+        {
+            _isPointerDragActive = true;
+            _dragStartPointerRoot = ptrRoot;
+            _dragStartWindowOrigin = winOrigin;
+            _lastDraggedPoint = winOrigin;
+            e.Pointer.Capture(HeaderDragBar);
+            e.Handled = true;
+            return;
+        }
+
         _dragSaveTimer.Stop();
         _dragSaveTimer.Start();
         BeginMoveDrag(e);
+    }
+
+    private void HeaderDrag_PointerMoved(object? sender, PointerEventArgs e)
+    {
+        if (!_isPointerDragActive) return;
+
+        IntPtr xid = TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
+        if (!LinuxWindowPlacementService.TryGetPointerAndWindowOrigin(xid, out var ptrRoot, out _)) return;
+
+        int rawX = _dragStartWindowOrigin.X + (ptrRoot.X - _dragStartPointerRoot.X);
+        int rawY = _dragStartWindowOrigin.Y + (ptrRoot.Y - _dragStartPointerRoot.Y);
+        var clamped = LinuxWindowPlacementService.ComputeTargetPoint(
+            Screens,
+            Width,
+            Bounds.Height > 1 ? Bounds.Height : 40,
+            LinuxDockAnchor.Custom,
+            rawX,
+            rawY);
+        if (clamped is not { } nextPt) return;
+
+        _lastDraggedPoint = nextPt;
+        Position = nextPt;
+        LinuxWindowPlacementService.MoveX11WindowDirect(xid, nextPt);
+        e.Handled = true;
+    }
+
+    private void HeaderDrag_PointerReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        if (!_isPointerDragActive) return;
+        FinishManualPointerDrag(e.Pointer);
+        e.Handled = true;
+    }
+
+    private void HeaderDrag_PointerCaptureLost(object? sender, PointerCaptureLostEventArgs e)
+    {
+        if (_isPointerDragActive)
+        {
+            FinishManualPointerDrag(null);
+        }
+    }
+
+    private void FinishManualPointerDrag(IPointer? pointer)
+    {
+        _isPointerDragActive = false;
+        _isUserDragging = false;
+        try { pointer?.Capture(null); } catch { }
+
+        _lastProgrammaticPosition = _lastDraggedPoint;
+        _settings.DockAnchor = "Custom";
+        _settings.CustomPosX = _lastDraggedPoint.X;
+        _settings.CustomPosY = _lastDraggedPoint.Y;
+        _settings.Save();
+        UpdateAnchorButtons();
     }
 
     private void AnchorTopCenterBtn_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => SetAnchorPreset(LinuxDockAnchor.TopCenter);

@@ -11,7 +11,7 @@ fi
 
 chmod +x "${BINARY_SRC}"
 
-echo "Installing AuxHop v1.8.1 for user '${USER}'..."
+echo "Installing AuxHop v1.8.2 for user '${USER}'..."
 "${BINARY_SRC}" --install
 
 echo ""
