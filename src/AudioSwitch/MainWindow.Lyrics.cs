@@ -5,7 +5,7 @@ using AudioSwitch.AudioCore;
 
 namespace AudioSwitch;
 
-/// <summary>Inline synced &amp; web lyrics panel inside the Media card (LRCLIB, NetEase, lyrics.ovh, Genius).</summary>
+/// <summary>Two-stage inline lyrics panel: Stage 1 strict verified LRCLIB lookup, plus explicit Stage 2 "Show lyrics from the web" button.</summary>
 public partial class MainWindow
 {
     private readonly LyricsService _lyrics = new();
@@ -86,6 +86,11 @@ public partial class MainWindow
         _ = RunInAppWebLyricsSearchAsync();
     }
 
+    private void MediaLyricsShowWebBtn_Click(object sender, RoutedEventArgs e)
+    {
+        _ = RunActiveTrackWebLyricsAsync();
+    }
+
     private void MediaLyricsSearchBox_KeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key != Key.Enter) return;
@@ -111,7 +116,7 @@ public partial class MainWindow
         _lyricsPrewarmCts?.Cancel();
         var cts = new CancellationTokenSource();
         _lyricsPrewarmCts = cts;
-        _ = _lyrics.PrewarmAsync(_lastMedia.Title, _lastMedia.Artist, _lastMedia.Duration, cts.Token);
+        _ = _lyrics.PrewarmExactAsync(_lastMedia.Title, _lastMedia.Artist, _lastMedia.Duration, cts.Token);
     }
 
     private void OnLyricsMediaChanged(MediaSessionSnapshot snap)
@@ -149,7 +154,7 @@ public partial class MainWindow
         _lyricsLoadedKey = key;
         _lyricsResult = null;
         MediaLyricsSearchBox.Text = LyricsService.BuildSuggestedQuery(snap.Title, snap.Artist);
-        ShowLyricsMessage("Searching lyrics & web\u2026", showSearchInput: false);
+        ShowLyricsMessage("Checking synced lyrics\u2026", showSearchInput: false, showWebButton: false);
         SpringExpandedHeightToFit();
 
         var cts = new CancellationTokenSource();
@@ -157,10 +162,10 @@ public partial class MainWindow
 
         try
         {
-            var result = await _lyrics.GetAsync(snap.Title, snap.Artist, snap.Duration, cts.Token);
+            var result = await _lyrics.GetExactAsync(snap.Title, snap.Artist, snap.Duration, cts.Token);
             if (cts.IsCancellationRequested || key != _lyricsLoadedKey) return;
 
-            ApplyLyricsResult(result);
+            ApplyLyricsResult(result, showWebFallbackButton: !result.Found);
         }
         catch (OperationCanceledException)
         {
@@ -168,6 +173,45 @@ public partial class MainWindow
         }
 
         SpringExpandedHeightToFit();
+    }
+
+    private async Task RunActiveTrackWebLyricsAsync()
+    {
+        var snap = _lastMedia;
+        if (!snap.HasSession || string.IsNullOrWhiteSpace(snap.Title))
+        {
+            _ = RunInAppWebLyricsSearchAsync();
+            return;
+        }
+
+        _lyricsCts?.Cancel();
+        string requestKey = "web|" + LyricsService.TrackKey(snap.Title, snap.Artist);
+        _lyricsLoadedKey = requestKey;
+        _lyricsResult = null;
+        _lyricsSearchBarPinned = true;
+        MediaLyricsShowWebBtn.IsEnabled = false;
+        ShowLyricsMessage($"Searching web lyrics for \"{LyricsService.BuildSuggestedQuery(snap.Title, snap.Artist)}\"\u2026", showSearchInput: true, showWebButton: false);
+        SpringExpandedHeightToFit();
+
+        var cts = new CancellationTokenSource();
+        _lyricsCts = cts;
+
+        try
+        {
+            var result = await _lyrics.SearchWebAsync(snap.Title, snap.Artist, snap.Duration, cts.Token);
+            if (cts.IsCancellationRequested || _lyricsLoadedKey != requestKey) return;
+
+            ApplyLyricsResult(result, keepSearchBarOpen: !result.Found, showWebFallbackButton: false);
+        }
+        catch (OperationCanceledException)
+        {
+            // Superseded by another track or search.
+        }
+        finally
+        {
+            MediaLyricsShowWebBtn.IsEnabled = true;
+            SpringExpandedHeightToFit();
+        }
     }
 
     private async Task RunInAppWebLyricsSearchAsync()
@@ -204,7 +248,7 @@ public partial class MainWindow
             var result = await _lyrics.SearchCustomAsync(query, _lastMedia.Duration, cts.Token);
             if (cts.IsCancellationRequested || _lyricsLoadedKey != requestKey) return;
 
-            ApplyLyricsResult(result, keepSearchBarOpen: !result.Found);
+            ApplyLyricsResult(result, keepSearchBarOpen: !result.Found, showWebFallbackButton: false);
         }
         catch (OperationCanceledException)
         {
@@ -217,7 +261,7 @@ public partial class MainWindow
         }
     }
 
-    private void ApplyLyricsResult(LyricsResult result, bool keepSearchBarOpen = false)
+    private void ApplyLyricsResult(LyricsResult result, bool keepSearchBarOpen = false, bool showWebFallbackButton = false)
     {
         _lyricsResult = result;
         if (result.Found)
@@ -226,14 +270,19 @@ public partial class MainWindow
             RenderLyrics(result);
             UpdateLyricsHighlight(CurrentEstimatedMediaPosition());
         }
+        else if (showWebFallbackButton)
+        {
+            _lyricsSearchBarPinned = true;
+            ShowLyricsMessage(result.Message + " Click below to search the web or edit the query.", showSearchInput: true, showWebButton: true);
+        }
         else
         {
             _lyricsSearchBarPinned = true;
-            ShowLyricsMessage(result.Message + " Edit the query above and press Enter or Search Web.", showSearchInput: true);
+            ShowLyricsMessage(result.Message + " Edit the query above and press Enter or Search Web.", showSearchInput: true, showWebButton: false);
         }
     }
 
-    private void ShowLyricsMessage(string message, bool showSearchInput)
+    private void ShowLyricsMessage(string message, bool showSearchInput, bool showWebButton = false)
     {
         MediaLyricsLines.Children.Clear();
         _lyricBlocks.Clear();
@@ -241,6 +290,7 @@ public partial class MainWindow
         MediaLyricsModeTag.Visibility = Visibility.Collapsed;
         MediaLyricsToggleSearchBtn.Visibility = Visibility.Collapsed;
         MediaLyricsSearchBar.Visibility = showSearchInput ? Visibility.Visible : Visibility.Collapsed;
+        MediaLyricsShowWebBtn.Visibility = showWebButton ? Visibility.Visible : Visibility.Collapsed;
         MediaLyricsMessage.Text = message;
         MediaLyricsStatusBox.Visibility = Visibility.Visible;
         MediaLyricsScroll.ScrollToVerticalOffset(0);
