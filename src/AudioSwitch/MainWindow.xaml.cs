@@ -3755,10 +3755,18 @@ public partial class MainWindow : Window
         var kind = targetIsYt ? MusicAppKind.YouTubeMusic : MusicAppKind.Spotify;
         HideMediaMissingAppPrompt();
 
-        await _media.PauseCompetingSessionsAsync(targetIsYt);
-
         if (_media.HasSessionForProvider(targetIsYt))
         {
+            if (_media.IsProviderPlaying(targetIsYt))
+            {
+                // Pausing music must never pause unrelated browser/YouTube sessions or hold an exclusivity guard.
+                _media.CancelExclusivityGuard();
+            }
+            else
+            {
+                await _media.PauseCompetingSessionsAsync(targetIsYt);
+            }
+
             await _media.ToggleOrPlayPreferredAsync(targetIsYt);
             _musicApp?.SyncAllStates(_settings.HideSpotifyToTray);
             return;

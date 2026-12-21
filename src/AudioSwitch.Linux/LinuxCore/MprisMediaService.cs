@@ -18,7 +18,8 @@ internal sealed record LinuxMediaSnapshot(
     bool IsPlaying,
     long PositionMicros,
     long LengthMicros,
-    string TrackId = "");
+    string TrackId = "",
+    string Url = "");
 
 internal sealed class MprisMediaService : IDisposable
 {
@@ -64,6 +65,13 @@ internal sealed class MprisMediaService : IDisposable
     public bool HasSessionFor(LinuxMusicKind kind)
         => FindMatchingBus(ListMprisBusNames(), kind) != null;
 
+    public bool IsKindPlaying(LinuxMusicKind kind)
+    {
+        string? bus = FindMatchingBus(ListMprisBusNames(), kind);
+        if (string.IsNullOrEmpty(bus)) return false;
+        return ReadBusSnapshot(bus) is { IsPlaying: true };
+    }
+
     public bool TryPlayFor(LinuxMusicKind kind)
     {
         string? bus = FindMatchingBus(ListMprisBusNames(), kind);
@@ -84,11 +92,10 @@ internal sealed class MprisMediaService : IDisposable
     {
         foreach (string bus in ListMprisBusNames())
         {
-            bool isTarget = MatchesKind(bus, targetKind);
-            if (isTarget) continue;
+            if (MatchesKind(bus, targetKind)) continue;
 
             var snap = ReadBusSnapshot(bus);
-            if (snap is { IsPlaying: true })
+            if (snap is { IsPlaying: true } && ShouldAutoPauseCompetingBus(bus, snap.Url, targetKind))
             {
                 LinuxCommandRunner.Run("gdbus",
                 [
@@ -98,6 +105,25 @@ internal sealed class MprisMediaService : IDisposable
                 ]);
             }
         }
+    }
+
+    internal static bool ShouldAutoPauseCompetingBus(string? busName, string? trackUrl, LinuxMusicKind targetKind)
+    {
+        if (string.IsNullOrWhiteSpace(busName)) return false;
+        string lower = busName.ToLowerInvariant();
+
+        if (targetKind == LinuxMusicKind.YouTubeMusic)
+        {
+            return lower.Contains("spotify");
+        }
+
+        if (lower.Contains("youtube") || lower.Contains("pear") || lower.Contains("ytmdesktop"))
+        {
+            return true;
+        }
+
+        bool isBrowser = lower.Contains("chromium") || lower.Contains("brave") || lower.Contains("chrome") || lower.Contains("edge") || lower.Contains("firefox");
+        return isBrowser && !string.IsNullOrWhiteSpace(trackUrl) && trackUrl.Contains("music.youtube.com", StringComparison.OrdinalIgnoreCase);
     }
 
     public void TogglePlayPause()
@@ -278,16 +304,18 @@ internal sealed class MprisMediaService : IDisposable
         var posM = Regex.Match(outStr, @"'Position':\s*<(?:int64\s+)?(\d+)>");
         var lenM = Regex.Match(outStr, @"'mpris:length':\s*<(?:uint64|int64)?\s*(\d+)>");
         var trackM = Regex.Match(outStr, @"'mpris:trackid':\s*<(?:objectpath\s+)?'([^']+)'>");
+        var urlM = Regex.Match(outStr, @"'xesam:url':\s*<'((?:\\.|[^'])*)'>");
 
         string title = titleM.Success ? UnescapeGVariant(titleM.Groups[1].Value) : string.Empty;
         string artist = artistM.Success ? UnescapeGVariant(artistM.Groups[1].Value) : string.Empty;
         long pos = posM.Success && long.TryParse(posM.Groups[1].Value, out long p) ? p : 0;
         long len = lenM.Success && long.TryParse(lenM.Groups[1].Value, out long l) ? l : 0;
         string trackId = trackM.Success ? trackM.Groups[1].Value : string.Empty;
+        string trackUrl = urlM.Success ? UnescapeGVariant(urlM.Groups[1].Value) : string.Empty;
 
         string source = FormatSourceName(busName);
         bool hasTrack = !string.IsNullOrWhiteSpace(title) || isPlaying;
-        return new LinuxMediaSnapshot(hasTrack, busName, source, title, artist, isPlaying, pos, len, trackId);
+        return new LinuxMediaSnapshot(hasTrack, busName, source, title, artist, isPlaying, pos, len, trackId, trackUrl);
     }
 
     private static string FormatSourceName(string busName)
