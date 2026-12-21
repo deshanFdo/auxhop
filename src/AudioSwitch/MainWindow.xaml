@@ -1137,6 +1137,7 @@
                                                     </ScrollViewer>
                                                     <StackPanel x:Name="MediaLyricsStatusBox" Grid.Row="2" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="4,10">
                                                         <TextBlock x:Name="MediaLyricsMessage" Text="" FontSize="10.2" Foreground="{DynamicResource BrushTextMuted}" TextWrapping="Wrap" TextAlignment="Center"/>
+                                                        <Button x:Name="MediaLyricsShowWebBtn" Visibility="Collapsed" Content="Show lyrics from the web" HorizontalAlignment="Center" Margin="0,8,0,0" Padding="10,4" FontSize="9.8" FontWeight="SemiBold" Style="{StaticResource GlassActionButtonStyle}" Click="MediaLyricsShowWebBtn_Click"/>
                                                     </StackPanel>
                                                 </Grid>
                                             </Border>
