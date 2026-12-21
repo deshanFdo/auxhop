@@ -6,9 +6,9 @@
 > Don't. AuxHop docks an iOS-inspired Dynamic Island at the top edge of your screen so you can switch AUX, Bluetooth headsets, speakers, and microphones in a single click, without touching a cable.
 
 - **Live Website & Download:** https://auxhop.vercel.app
-- **Windows Download (`v1.8.3`, Self-Contained):** https://auxhop.vercel.app/download
-- **Ubuntu / Debian `.deb` (`v1.8.3`, Self-Contained):** https://auxhop.vercel.app/download-deb
-- **Linux Generic `.tar.gz` (`v1.8.3`):** https://auxhop.vercel.app/download-linux
+- **Windows Download (`v1.8.4`, Self-Contained):** https://auxhop.vercel.app/download
+- **Ubuntu / Debian `.deb` (`v1.8.4`, Self-Contained):** https://auxhop.vercel.app/download-deb
+- **Linux Generic `.tar.gz` (`v1.8.4`):** https://auxhop.vercel.app/download-linux
 - **Architecture Deep Dive:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - **Feature Requests & Bug Reports:** Need a new feature or caught a bug? Let me know at [deshanfernando67@gmail.com](mailto:deshanfernando67@gmail.com?subject=AuxHop%20Feature%20Request%20or%20Bug) or [open an issue](https://github.com/deshanFdo/auxhop/issues).
 
@@ -26,7 +26,7 @@
 - **Per-App Split Audio (`Apps` tab):** Play songs through wired AUX while Discord calls stay on your Bluetooth headset and microphone simultaneously (`AudioPolicyConfig` across child PIDs on Windows; `sink-inputs` / `source-outputs` routing on Linux).
 - **Multi-Output Mirroring with Sync Delay (`0–350 ms`):** Mirror primary playback simultaneously to AUX and Bluetooth via user-mode WASAPI loopback FIFO or PipeWire `module-loopback` (`170 ms` default delay compensation).
 - **Single-Player Media Switcher, Synced Lyrics & Hidden Tray**
-  - Switch cleanly between **Spotify** and **YouTube Music** with strict single-player exclusivity (never plays both together), Chromium watch-history auto-resume, auto-launch on Play (with a guided install prompt if Spotify or YT Music isn't installed), Windows **Hidden Icons `^`** / Linux `MPRIS2`, and **two-stage in-app lyrics** (`Lyrics` button runs Stage 1 strict verified synced matching on `LRCLIB` with artist/title/`±8s` duration checks; if missing, shows an explicit **`Show lyrics from the web`** button + editable inline search bar rather than guessing unrelated songs).
+  - Switch cleanly between **Spotify** and **YouTube Music** with targeted single-player exclusivity (`Spotify <-> YouTube Music` only, so pausing music or watching normal browser YouTube videos is never interrupted), Chromium watch-history auto-resume, auto-launch on Play (with a guided install prompt if Spotify or YT Music isn't installed), Windows **Hidden Icons `^`** / Linux `MPRIS2`, and **two-stage in-app lyrics** (`Lyrics` button runs Stage 1 strict verified synced matching on `LRCLIB` with artist/title/`±8s` duration checks; if missing, shows an explicit **`Show lyrics from the web`** button + editable inline search bar rather than guessing unrelated songs).
 - **One-Click Self-Updater, Auto Shortcuts & Zero-Leftover Uninstall**
   - First run automatically creates Desktop & Start Menu shortcuts on Windows; updates verify `SHA-256` against GitHub Releases and auto-launch the new version immediately after patching; and uninstalls cleanly anytime via Windows **Installed Apps**, `sudo apt purge auxhop`, or `--uninstall`.
 - **Connected-Only Bluetooth Battery Rings, Screen Brightness & System Stats**
@@ -41,7 +41,7 @@ If you need a new feature, headset/app quirk fix, or caught a bug anywhere in Au
 
 - **Email:** [deshanfernando67@gmail.com](mailto:deshanfernando67@gmail.com?subject=AuxHop%20Feedback%20%2F%20Bug%20Report)
 - **GitHub Issues:** https://github.com/deshanFdo/auxhop/issues
-- *(Optional for device/battery bugs)* Run `.\AuxHop-1.8.3.exe --diag` (Windows) or `AuxHop --diag` (Linux) and paste the output in your email or issue.
+- *(Optional for device/battery bugs)* Run `.\AuxHop-1.8.4.exe --diag` (Windows) or `AuxHop --diag` (Linux) and paste the output in your email or issue.
 - **Note on Linux Support:** I work exclusively on Windows (`10/11`) and don't have a personal Linux machine to test every distro, PipeWire, or X11/Wayland environment directly. I built the dedicated `.deb` / `.tar.gz` Linux build specifically for Linux users, so if you catch any errors on Linux, please let me know!
 
 ---
@@ -62,7 +62,7 @@ If you need a new feature, headset/app quirk fix, or caught a bug anywhere in Au
 
 ```powershell
 dotnet publish src/AudioSwitch/AudioSwitch.csproj -c Release -r win-x64 -o dist
-.\dist\AuxHop-1.8.3.exe --diag
+.\dist\AuxHop-1.8.4.exe --diag
 ```
 
 ### Ubuntu / Debian Linux (`linux-x64`)
@@ -72,13 +72,13 @@ dotnet publish src/AudioSwitch.Linux/AudioSwitch.Linux.csproj -c Release -r linu
 python3 packaging/linux/build_packages.py
 
 # Install .deb or standalone tarball:
-sudo apt install ./dist-linux/auxhop_1.8.3_amd64.deb
+sudo apt install ./dist-linux/auxhop_1.8.4_amd64.deb
 ```
 
-### Artifact SHA-256 Checksums (`v1.8.3`)
+### Artifact SHA-256 Checksums (`v1.8.4`)
 
 ```text
-DB6389456714E3761D58B14E3608172DE62A69C9D70D2FDE25CFC796F40A314B  AuxHop-1.8.3.exe (Windows v1.8.3, 54.1 MB)
-0624B19C61684ADC7FE6334595CDC17E1B9DDE6151F0500B91F5793A14D87901  auxhop_1.8.3_amd64.deb (Linux v1.8.3, 36.3 MB)
-2BDA5F5A5109BE96DC2E87D22D00D045BE4D0861278D125BD7C8DECF805DE742  AuxHop-linux-x64.tar.gz (Linux v1.8.3, 36.3 MB)
+4C08610A05D98A8DAAF537900BFC48C4C3197C85080FA09B793A5C378E570C1E  AuxHop-1.8.4.exe (Windows v1.8.4, 54.1 MB)
+BC31BAD54458EFCDD8325778167D500F03F7054D3F0412C30A689A6BBF687AE4  auxhop_1.8.4_amd64.deb (Linux v1.8.4, 36.3 MB)
+7B38CBEF63504FD2BB12813ABC09B50709009359FAE463FED8AAA355C7B45D02  AuxHop-linux-x64.tar.gz (Linux v1.8.4, 36.3 MB)
 ```

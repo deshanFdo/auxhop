@@ -155,6 +155,36 @@ internal sealed class MediaPlayerService : IDisposable
         catch { }
     }
 
+    public bool IsProviderPlaying(bool preferYouTubeMusic)
+    {
+        if (_manager == null) return false;
+        try
+        {
+            var sessions = _manager.GetSessions();
+            try
+            {
+                var matched = FindSessionForProvider(sessions, preferYouTubeMusic);
+                if (matched == null) return false;
+                var status = matched.GetPlaybackInfo().PlaybackStatus;
+                return status == SmtcPlaybackStatus.Playing || status == SmtcPlaybackStatus.Changing;
+            }
+            finally
+            {
+                DisposeSessionsExcept(sessions, null);
+            }
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public void CancelExclusivityGuard()
+    {
+        _exclusivityUntilTicks = 0;
+        try { _exclusivityCts?.Cancel(); } catch { }
+    }
+
     public async Task PauseCompetingSessionsAsync(bool targetIsYouTubeMusic)
     {
         if (_manager == null) return;
@@ -164,7 +194,7 @@ internal sealed class MediaPlayerService : IDisposable
 
     private void StartExclusivityGuard(bool targetIsYouTubeMusic)
     {
-        _exclusivityUntilTicks = Environment.TickCount64 + 9000;
+        _exclusivityUntilTicks = Environment.TickCount64 + 3500;
         _exclusivityCts?.Cancel();
         _exclusivityCts?.Dispose();
         var cts = new CancellationTokenSource();
@@ -175,9 +205,10 @@ internal sealed class MediaPlayerService : IDisposable
         {
             try
             {
-                for (int i = 0; i < 14 && !token.IsCancellationRequested && !_disposed; i++)
+                for (int i = 0; i < 7 && !token.IsCancellationRequested && !_disposed; i++)
                 {
-                    await Task.Delay(600, token);
+                    await Task.Delay(500, token);
+                    if (Environment.TickCount64 >= _exclusivityUntilTicks) break;
                     await PauseCompetingOnceAsync(targetIsYouTubeMusic);
                 }
             }
@@ -190,12 +221,16 @@ internal sealed class MediaPlayerService : IDisposable
         if (_manager == null) return;
         try
         {
+            bool ytMusicWindowOpen = IsYouTubeMusicRunningCheck?.Invoke() == true;
             var sessions = _manager.GetSessions();
             try
             {
                 foreach (var session in sessions)
                 {
-                    if (IsSessionMatchingProvider(session, targetIsYouTubeMusic, allowAnyBrowserFallback: true)) continue;
+                    if (!ShouldAutoPauseCompetingSession(session.SourceAppUserModelId, targetIsYouTubeMusic, ytMusicWindowOpen))
+                    {
+                        continue;
+                    }
 
                     var status = session.GetPlaybackInfo().PlaybackStatus;
                     if (status == SmtcPlaybackStatus.Playing || status == SmtcPlaybackStatus.Changing)
@@ -210,6 +245,30 @@ internal sealed class MediaPlayerService : IDisposable
             }
         }
         catch { }
+    }
+
+    /// <summary>
+    /// Restricts auto-pausing strictly to Spotify vs YouTube Music so starting Spotify or YT Music
+    /// does not pause unrelated browser YouTube videos or media players when YT Music is not active.
+    /// </summary>
+    internal static bool ShouldAutoPauseCompetingSession(
+        string? candidateAppId,
+        bool targetIsYouTubeMusic,
+        bool isYouTubeMusicRunning)
+    {
+        if (string.IsNullOrWhiteSpace(candidateAppId)) return false;
+
+        if (targetIsYouTubeMusic)
+        {
+            return candidateAppId.Contains("spotify", StringComparison.OrdinalIgnoreCase);
+        }
+
+        if (IsYouTubeMusicAppId(candidateAppId))
+        {
+            return true;
+        }
+
+        return IsBrowserAppId(candidateAppId) && isYouTubeMusicRunning;
     }
 
     public async Task<bool> TryPlaySpotifyAsync()
@@ -482,22 +541,24 @@ internal sealed class MediaPlayerService : IDisposable
     {
         if (_disposed || _manager == null) return;
         var next = _manager.GetCurrentSession();
-        if (Environment.TickCount64 < _exclusivityUntilTicks
-            && next != null
-            && !IsSessionMatchingProvider(next, _preferYouTubeMusic, allowAnyBrowserFallback: true))
+        if (Environment.TickCount64 < _exclusivityUntilTicks && next != null)
         {
-            var st = next.GetPlaybackInfo().PlaybackStatus;
-            if (st == SmtcPlaybackStatus.Playing || st == SmtcPlaybackStatus.Changing)
+            bool ytMusicWindowOpen = IsYouTubeMusicRunningCheck?.Invoke() == true;
+            if (ShouldAutoPauseCompetingSession(next.SourceAppUserModelId, _preferYouTubeMusic, ytMusicWindowOpen))
             {
-                try { await next.TryPauseAsync(); } catch { }
-            }
-            next.Dispose();
+                var st = next.GetPlaybackInfo().PlaybackStatus;
+                if (st == SmtcPlaybackStatus.Playing || st == SmtcPlaybackStatus.Changing)
+                {
+                    try { await next.TryPauseAsync(); } catch { }
+                }
+                next.Dispose();
 
-            var sessions = _manager.GetSessions();
-            var preferredLocked = FindSessionForProvider(sessions, _preferYouTubeMusic);
-            DisposeSessionsExcept(sessions, preferredLocked);
-            if (preferredLocked != null) await BindSessionAsync(preferredLocked);
-            return;
+                var sessions = _manager.GetSessions();
+                var preferredLocked = FindSessionForProvider(sessions, _preferYouTubeMusic);
+                DisposeSessionsExcept(sessions, preferredLocked);
+                if (preferredLocked != null) await BindSessionAsync(preferredLocked);
+                return;
+            }
         }
 
         if (next != null && next.GetPlaybackInfo().PlaybackStatus == SmtcPlaybackStatus.Playing)
@@ -559,15 +620,22 @@ internal sealed class MediaPlayerService : IDisposable
     private async void Session_PlaybackInfoChanged(WinRtSmtcInterop.SmtcSession sender)
     {
         if (_disposed || !sender.IsSameSession(_currentSession)) return;
-        if (Environment.TickCount64 < _exclusivityUntilTicks
-            && !IsSessionMatchingProvider(sender, _preferYouTubeMusic, allowAnyBrowserFallback: true))
+        var st = sender.GetPlaybackInfo().PlaybackStatus;
+
+        if (IsSessionMatchingProvider(sender, _preferYouTubeMusic, allowAnyBrowserFallback: false)
+            && st is SmtcPlaybackStatus.Paused or SmtcPlaybackStatus.Stopped or SmtcPlaybackStatus.Closed)
         {
-            var st = sender.GetPlaybackInfo().PlaybackStatus;
-            if (st == SmtcPlaybackStatus.Playing || st == SmtcPlaybackStatus.Changing)
-            {
-                try { await sender.TryPauseAsync(); } catch { }
-                return;
-            }
+            CancelExclusivityGuard();
+        }
+        else if (Environment.TickCount64 < _exclusivityUntilTicks
+                 && ShouldAutoPauseCompetingSession(
+                     sender.SourceAppUserModelId,
+                     _preferYouTubeMusic,
+                     IsYouTubeMusicRunningCheck?.Invoke() == true)
+                 && (st == SmtcPlaybackStatus.Playing || st == SmtcPlaybackStatus.Changing))
+        {
+            try { await sender.TryPauseAsync(); } catch { }
+            return;
         }
         await RefreshFromSessionAsync(sender);
     }

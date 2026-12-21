@@ -151,7 +151,7 @@ public partial class MainWindow : Window
             _isUpdatingUi = false;
 
             var ver = typeof(MainWindow).Assembly.GetName().Version;
-            string verLabel = ver is { Major: > 0 } ? $"{ver.Major}.{ver.Minor}.{Math.Max(0, ver.Build)}" : "1.8.3";
+            string verLabel = ver is { Major: > 0 } ? $"{ver.Major}.{ver.Minor}.{Math.Max(0, ver.Build)}" : "1.8.4";
             StatusBanner.Text = $"AuxHop Linux v{verLabel}";
 
             if (_settings.ShowScreenBrightness)
@@ -831,7 +831,10 @@ public partial class MainWindow : Window
         var kind = _settings.UseYouTubeMusicDefault ? LinuxMusicKind.YouTubeMusic : LinuxMusicKind.Spotify;
         if (_mpris.HasSessionFor(kind))
         {
-            _mpris.PauseCompetingPlayers(kind);
+            if (!_mpris.IsKindPlaying(kind))
+            {
+                _mpris.PauseCompetingPlayers(kind);
+            }
             _mpris.TogglePlayPause();
             return;
         }
