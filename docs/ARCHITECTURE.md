@@ -32,8 +32,9 @@ AuxHop solves desktop audio switching without kernel drivers or virtual audio ca
    - Windows uses undocumented Core Audio `IPolicyConfig` (`eConsole`, `eMultimedia`, `eCommunications`) via COM interop, subscribing to `IMMNotificationClient` device events rather than polling.
    - Linux drives PipeWire / PulseAudio asynchronously through `pactl set-default-sink` and `pactl set-default-source`.
 
-2. **Per-App Split Audio (`AppAudioRouterService`)**:
-   - Routes specific apps (Spotify, Chrome, Brave, Edge) onto 3.5mm AUX while pinning communication apps (Discord, Teams, Zoom) and headset mics to Bluetooth using `Windows.Media.Internal.AudioPolicyConfig` propagated across child PID trees on Windows, or `pactl move-sink-input` / `move-source-output` on Linux.
+2. **Per-App Split Audio & Independent Volumes (`AppAudioRouterService`, `AudioRouterService`)**:
+   - Routes specific apps (Spotify, Chrome, Brave, Edge, games) onto 3.5mm AUX while pinning communication apps (Discord, Teams, Zoom) and headset mics to Bluetooth using `Windows.Media.Internal.AudioPolicyConfig` propagated across child PID trees on Windows, or `pactl move-sink-input` / `move-source-output` on Linux.
+   - Keeps independent device `VOL` sliders always visible simultaneously across all active outputs (`AUX`, `Bluetooth`, `Speakers`) plus per-app `ISimpleAudioVolume` (`pactl set-sink-input-volume` on Linux) sliders and mute toggles inside `Apps`, auto-unmuting when raising sliders above `0%` and protecting persisted app endpoints during `Auto-mute idle`.
 
 3. **Multi-Output Mirroring (`AudioMirrorService`)**:
    - Captures primary playback via user-mode `WASAPI` loopback (`AUDCLNT_STREAMFLAGS_LOOPBACK`) and pushes samples through a `0-350 ms` ring-buffered FIFO delay compensator (`170 ms` default) so wired AUX speakers wait to align with Bluetooth A2DP latency. Linux creates `module-loopback` instances with matching `latency_msec`.

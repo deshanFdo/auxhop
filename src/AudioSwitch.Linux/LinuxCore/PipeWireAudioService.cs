@@ -26,7 +26,9 @@ internal sealed record LinuxAudioStreamApp(
     string AppName,
     string BinaryName,
     string CurrentSinkOrSourceName,
-    bool IsCapture);
+    bool IsCapture,
+    int VolumePercent = 100,
+    bool IsMuted = false);
 
 internal sealed class PipeWireAudioService : IDisposable
 {
@@ -135,6 +137,29 @@ internal sealed class PipeWireAudioService : IDisposable
         int clamped = Math.Clamp(percent, 0, 150);
         string cmd = isSource ? "set-source-volume" : "set-sink-volume";
         LinuxCommandRunner.Run("pactl", [cmd, name, $"{clamped}%"]);
+        if (!isSource && clamped > 0)
+        {
+            LinuxCommandRunner.Run("pactl", ["set-sink-mute", name, "0"]);
+        }
+    }
+
+    public bool SetSinkInputVolume(uint streamIndex, int percent)
+    {
+        _suppressAudioEventsUntilTicks = Environment.TickCount64 + 350;
+        int clamped = Math.Clamp(percent, 0, 100);
+        var (code, _, _) = LinuxCommandRunner.Run("pactl", ["set-sink-input-volume", streamIndex.ToString(), $"{clamped}%"]);
+        if (code == 0 && clamped > 0)
+        {
+            LinuxCommandRunner.Run("pactl", ["set-sink-input-mute", streamIndex.ToString(), "0"]);
+        }
+        return code == 0;
+    }
+
+    public bool SetSinkInputMute(uint streamIndex, bool mute)
+    {
+        _suppressAudioEventsUntilTicks = Environment.TickCount64 + 350;
+        var (code, _, _) = LinuxCommandRunner.Run("pactl", ["set-sink-input-mute", streamIndex.ToString(), mute ? "1" : "0"]);
+        return code == 0;
     }
 
     public void SetMute(string name, bool mute, bool isSource = false)
@@ -187,12 +212,17 @@ internal sealed class PipeWireAudioService : IDisposable
 
     public IReadOnlyList<LinuxAudioStreamApp> GetSinkInputs()
     {
-        var list = new List<LinuxAudioStreamApp>();
         var sinksByIndex = GetSinkIndexToNameMap(isSource: false);
-
         var (code, json, _) = LinuxCommandRunner.Run("pactl", ["-f", "json", "list", "sink-inputs"]);
-        if (code != 0 || string.IsNullOrWhiteSpace(json)) return list;
+        if (code != 0 || string.IsNullOrWhiteSpace(json)) return Array.Empty<LinuxAudioStreamApp>();
+        return ParseSinkInputsJson(json, sinksByIndex);
+    }
 
+    internal static IReadOnlyList<LinuxAudioStreamApp> ParseSinkInputsJson(
+        string json,
+        IReadOnlyDictionary<string, string> sinksByIndex)
+    {
+        var list = new List<LinuxAudioStreamApp>();
         try
         {
             using var doc = JsonDocument.Parse(json);
@@ -214,12 +244,32 @@ internal sealed class PipeWireAudioService : IDisposable
                     if (props.TryGetProperty("application.process.binary", out var bn)) binName = bn.GetString() ?? string.Empty;
                 }
 
-                list.Add(new LinuxAudioStreamApp(idx, appName, binName, sinkName, IsCapture: false));
+                bool mute = el.TryGetProperty("mute", out var mEl) && mEl.ValueKind == JsonValueKind.True;
+                int volPct = Math.Clamp(ParseVolumePercent(el), 0, 100);
+                list.Add(new LinuxAudioStreamApp(idx, appName, binName, sinkName, IsCapture: false, volPct, mute));
             }
         }
         catch { }
 
         return list;
+    }
+
+    private static int ParseVolumePercent(JsonElement el)
+    {
+        int volPct = 100;
+        if (el.TryGetProperty("volume", out var volObj) && volObj.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var prop in volObj.EnumerateObject())
+            {
+                if (prop.Value.TryGetProperty("value_percent", out var vpEl))
+                {
+                    string vp = (vpEl.GetString() ?? "100%").Replace("%", "").Trim();
+                    if (int.TryParse(vp, out int parsed)) volPct = parsed;
+                    break;
+                }
+            }
+        }
+        return volPct;
     }
 
     public IReadOnlyList<LinuxAudioStreamApp> GetSourceOutputs()
@@ -355,20 +405,7 @@ internal sealed class PipeWireAudioService : IDisposable
                 string desc = el.TryGetProperty("description", out var dEl) ? dEl.GetString() ?? name : name;
                 string activePort = el.TryGetProperty("active_port", out var apEl) ? apEl.GetString() ?? string.Empty : string.Empty;
                 bool mute = el.TryGetProperty("mute", out var mEl) && mEl.ValueKind == JsonValueKind.True;
-
-                int volPct = 100;
-                if (el.TryGetProperty("volume", out var volObj) && volObj.ValueKind == JsonValueKind.Object)
-                {
-                    foreach (var prop in volObj.EnumerateObject())
-                    {
-                        if (prop.Value.TryGetProperty("value_percent", out var vpEl))
-                        {
-                            string vp = (vpEl.GetString() ?? "100%").Replace("%", "").Trim();
-                            if (int.TryParse(vp, out int parsed)) volPct = parsed;
-                            break;
-                        }
-                    }
-                }
+                int volPct = ParseVolumePercent(el);
 
                 bool available = true;
                 if (el.TryGetProperty("ports", out var portsEl) && portsEl.ValueKind == JsonValueKind.Array && !string.IsNullOrEmpty(activePort))

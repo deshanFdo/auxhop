@@ -10,7 +10,10 @@ internal sealed record AppAudioSessionInfo(
     IReadOnlyList<uint> ProcessIds,
     bool IsAudioActive,
     string? RoutedRenderEndpointId,
-    string? RoutedCaptureEndpointId);
+    string? RoutedCaptureEndpointId,
+    bool HasVolumeControl = false,
+    int VolumePercent = 100,
+    bool IsMuted = false);
 
 internal sealed class AppAudioRouterService : IDisposable
 {
@@ -68,6 +71,7 @@ internal sealed class AppAudioRouterService : IDisposable
 
     // Remember pinned app -> endpoint rules for this run so multi-PID apps / respawned streams stay synced without polling timers.
     private readonly Dictionary<string, (string? RenderId, string? CaptureId)> _appPins = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _discoveredPersistedRenderIds = new(StringComparer.OrdinalIgnoreCase);
 
     private static readonly string[] KnownMediaProcesses =
     [
@@ -105,6 +109,7 @@ internal sealed class AppAudioRouterService : IDisposable
             return _appPins.Values
                 .Where(v => !string.IsNullOrEmpty(v.RenderId))
                 .Select(v => v.RenderId!)
+                .Concat(_discoveredPersistedRenderIds)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToArray();
         }
@@ -160,6 +165,7 @@ internal sealed class AppAudioRouterService : IDisposable
 
         // Also enrich grouped apps with any other live PIDs sharing the same ProcessName (crucial for Discord/Chrome/Spotify multi-process).
         var result = new List<AppAudioSessionInfo>(grouped.Count);
+        var discoveredRenderIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var bucket in grouped.Values)
         {
             var allPids = new HashSet<uint>(bucket.ProcessIds);
@@ -187,6 +193,15 @@ internal sealed class AppAudioRouterService : IDisposable
 
             string? persistedRender = QueryPersistedForAnyPid(allPids, EDataFlow.Render);
             string? persistedCapture = QueryPersistedForAnyPid(allPids, EDataFlow.Capture);
+            if (!string.IsNullOrEmpty(persistedRender))
+            {
+                discoveredRenderIds.Add(persistedRender);
+            }
+
+            int volumePct = bucket.VolumeCount > 0
+                ? (int)Math.Clamp(Math.Round((bucket.VolumeSum / bucket.VolumeCount) * 100.0), 0, 100)
+                : 100;
+            bool isMuted = bucket.AnyMuted && !bucket.AnyUnmuted;
 
             result.Add(new AppAudioSessionInfo(
                 bucket.ProcessName,
@@ -194,7 +209,19 @@ internal sealed class AppAudioRouterService : IDisposable
                 allPids.OrderBy(x => x).ToArray(),
                 bucket.IsActive,
                 persistedRender,
-                persistedCapture));
+                persistedCapture,
+                bucket.HasVolume,
+                volumePct,
+                isMuted));
+        }
+
+        lock (_sync)
+        {
+            _discoveredPersistedRenderIds.Clear();
+            foreach (string id in discoveredRenderIds)
+            {
+                _discoveredPersistedRenderIds.Add(id);
+            }
         }
 
         return result
@@ -330,8 +357,43 @@ internal sealed class AppAudioRouterService : IDisposable
         lock (_sync)
         {
             _appPins.Clear();
+            _discoveredPersistedRenderIds.Clear();
         }
         return hr == 0;
+    }
+
+    public bool SetAppVolume(string processName, int volumePercent)
+    {
+        if (string.IsNullOrWhiteSpace(processName)) return false;
+        float scalar = Math.Clamp(volumePercent, 0, 100) / 100f;
+        var targetPids = new HashSet<uint>(CollectLiveProcessIds(processName));
+        if (targetPids.Count == 0) return false;
+
+        int updated = ApplyToMatchingRenderSessions(targetPids, simpleVol =>
+        {
+            Guid ctx = Guid.Empty;
+            int hr = simpleVol.SetMasterVolume(scalar, ref ctx);
+            if (hr == 0 && volumePercent > 0)
+            {
+                simpleVol.SetMute(false, ref ctx);
+            }
+            return hr == 0;
+        });
+        return updated > 0;
+    }
+
+    public bool SetAppMute(string processName, bool muted)
+    {
+        if (string.IsNullOrWhiteSpace(processName)) return false;
+        var targetPids = new HashSet<uint>(CollectLiveProcessIds(processName));
+        if (targetPids.Count == 0) return false;
+
+        int updated = ApplyToMatchingRenderSessions(targetPids, simpleVol =>
+        {
+            Guid ctx = Guid.Empty;
+            return simpleVol.SetMute(muted, ref ctx) == 0;
+        });
+        return updated > 0;
     }
 
     public void ReapplyPinnedRoutesIfPresent(IEnumerable<AppAudioSessionInfo> currentApps)
@@ -468,6 +530,82 @@ internal sealed class AppAudioRouterService : IDisposable
         int selfPid,
         Dictionary<string, AppBucket> grouped)
     {
+        ForEachAudioSession(enumerator, flow, selfPid, (pid, ctrl, ctrl2) =>
+        {
+            ctrl2.GetState(out AudioSessionState state);
+            if (state == AudioSessionState.Expired) return;
+
+            var (procName, friendly) = ResolveProcessNames(pid, ctrl2);
+            if (string.IsNullOrWhiteSpace(procName)) return;
+            if (IsIgnoredSystemAudioProcess(procName)) return;
+
+            if (!grouped.TryGetValue(procName, out var bucket))
+            {
+                bucket = new AppBucket(procName, friendly);
+                grouped[procName] = bucket;
+            }
+
+            bucket.ProcessIds.Add(pid);
+            if (state == AudioSessionState.Active)
+            {
+                bucket.IsActive = true;
+            }
+            if (!string.IsNullOrWhiteSpace(friendly) &&
+                bucket.DisplayName.Equals(bucket.ProcessName, StringComparison.OrdinalIgnoreCase))
+            {
+                bucket.DisplayName = friendly;
+            }
+
+            if (flow == EDataFlow.Render && ctrl is ISimpleAudioVolume simpleVol)
+            {
+                if (simpleVol.GetMasterVolume(out float level) == 0)
+                {
+                    bucket.HasVolume = true;
+                    bucket.VolumeSum += Math.Clamp(level, 0f, 1f);
+                    bucket.VolumeCount++;
+                }
+                if (simpleVol.GetMute(out bool muted) == 0)
+                {
+                    if (muted) bucket.AnyMuted = true;
+                    else bucket.AnyUnmuted = true;
+                }
+            }
+        });
+    }
+
+    private static int ApplyToMatchingRenderSessions(HashSet<uint> targetPids, Func<ISimpleAudioVolume, bool> action)
+    {
+        if (targetPids.Count == 0) return 0;
+
+        int updated = 0;
+        var enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorComObject();
+        try
+        {
+            ForEachAudioSession(enumerator, EDataFlow.Render, Environment.ProcessId, (pid, ctrl, ctrl2) =>
+            {
+                if (!targetPids.Contains(pid)) return;
+                ctrl2.GetState(out AudioSessionState state);
+                if (state == AudioSessionState.Expired) return;
+                if (ctrl is ISimpleAudioVolume simpleVol && action(simpleVol))
+                {
+                    updated++;
+                }
+            });
+        }
+        finally
+        {
+            Marshal.ReleaseComObject(enumerator);
+        }
+
+        return updated;
+    }
+
+    private static void ForEachAudioSession(
+        IMMDeviceEnumerator enumerator,
+        EDataFlow flow,
+        int selfPid,
+        Action<uint, IAudioSessionControl, IAudioSessionControl2> visitor)
+    {
         if (enumerator.EnumAudioEndpoints(flow, DeviceState.Active, out IMMDeviceCollection? collection) != 0 || collection == null)
         {
             return;
@@ -511,29 +649,7 @@ internal sealed class AppAudioRouterService : IDisposable
                                     if (ctrl2.IsSystemSoundsSession() == 0) continue;
                                     if (ctrl2.GetProcessId(out uint pid) != 0 || pid == 0 || pid == (uint)selfPid) continue;
 
-                                    ctrl2.GetState(out AudioSessionState state);
-                                    if (state == AudioSessionState.Expired) continue;
-
-                                    var (procName, friendly) = ResolveProcessNames(pid, ctrl2);
-                                    if (string.IsNullOrWhiteSpace(procName)) continue;
-                                    if (IsIgnoredSystemAudioProcess(procName)) continue;
-
-                                    if (!grouped.TryGetValue(procName, out var bucket))
-                                    {
-                                        bucket = new AppBucket(procName, friendly);
-                                        grouped[procName] = bucket;
-                                    }
-
-                                    bucket.ProcessIds.Add(pid);
-                                    if (state == AudioSessionState.Active)
-                                    {
-                                        bucket.IsActive = true;
-                                    }
-                                    if (!string.IsNullOrWhiteSpace(friendly) &&
-                                        bucket.DisplayName.Equals(bucket.ProcessName, StringComparison.OrdinalIgnoreCase))
-                                    {
-                                        bucket.DisplayName = friendly;
-                                    }
+                                    visitor(pid, ctrl, ctrl2);
                                 }
                                 finally
                                 {
@@ -751,5 +867,10 @@ internal sealed class AppAudioRouterService : IDisposable
         public string DisplayName { get; set; }
         public HashSet<uint> ProcessIds { get; } = new();
         public bool IsActive { get; set; }
+        public bool HasVolume { get; set; }
+        public float VolumeSum { get; set; }
+        public int VolumeCount { get; set; }
+        public bool AnyMuted { get; set; }
+        public bool AnyUnmuted { get; set; }
     }
 }
