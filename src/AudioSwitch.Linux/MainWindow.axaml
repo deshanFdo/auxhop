@@ -170,13 +170,20 @@
                                 </Border>
 
                                 <Border x:Name="SpeakersCard" CornerRadius="12" Background="#44141C2B" BorderBrush="#24FFFFFF" BorderThickness="1" Padding="10,7">
-                                    <Grid ColumnDefinitions="*,Auto">
-                                        <StackPanel>
-                                            <TextBlock Text="Laptop Speakers" FontSize="12" FontWeight="SemiBold" Foreground="#FBBF24"/>
-                                            <TextBlock x:Name="SpeakersNameText" Text="Built-in Speakers" FontSize="10" Foreground="#CBD5E1" TextTrimming="CharacterEllipsis"/>
-                                        </StackPanel>
-                                        <ToggleSwitch x:Name="SpeakersToggle" Grid.Column="1" OnContent="" OffContent="" IsCheckedChanged="SpeakersToggle_Changed"/>
-                                    </Grid>
+                                    <StackPanel Spacing="4">
+                                        <Grid ColumnDefinitions="*,Auto">
+                                            <StackPanel>
+                                                <TextBlock Text="Laptop Speakers" FontSize="12" FontWeight="SemiBold" Foreground="#FBBF24"/>
+                                                <TextBlock x:Name="SpeakersNameText" Text="Built-in Speakers" FontSize="10" Foreground="#CBD5E1" TextTrimming="CharacterEllipsis"/>
+                                            </StackPanel>
+                                            <ToggleSwitch x:Name="SpeakersToggle" Grid.Column="1" OnContent="" OffContent="" IsCheckedChanged="SpeakersToggle_Changed"/>
+                                        </Grid>
+                                        <Grid ColumnDefinitions="Auto,*,36">
+                                            <TextBlock Text="Vol" FontSize="10" Foreground="#94A3B8" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                            <Slider x:Name="SpeakersVolSlider" Grid.Column="1" Minimum="0" Maximum="100" ValueChanged="SpeakersVol_Changed"/>
+                                            <TextBlock x:Name="SpeakersVolLabel" Grid.Column="2" Text="0%" FontSize="10" Foreground="#CBD5E1" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                        </Grid>
+                                    </StackPanel>
                                 </Border>
 
                                 <Border CornerRadius="12" Background="#4E121B2D" BorderBrush="#24FFFFFF" BorderThickness="1" Padding="10,7">
@@ -230,26 +237,53 @@
 
                                 <TextBlock x:Name="AppsEmptyText" Text="Open Spotify, YouTube Music, or Discord to route apps per stream." FontSize="10" Foreground="#94A3B8" HorizontalAlignment="Center" IsVisible="False"/>
 
-                                <ItemsControl x:Name="AppStreamsList">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <Border CornerRadius="10" Background="#5C151D2D" BorderBrush="#22FFFFFF" BorderThickness="1" Padding="8,6" Margin="0,0,0,4">
-                                                <Grid ColumnDefinitions="*,148">
-                                                    <StackPanel VerticalAlignment="Center" Margin="0,0,6,0">
-                                                        <TextBlock Text="{Binding AppName}" FontSize="11.2" FontWeight="SemiBold" Foreground="#F1F5F9" TextTrimming="CharacterEllipsis"/>
-                                                        <TextBlock Text="{Binding RouteLabel}" FontSize="9" Foreground="#34D399" TextTrimming="CharacterEllipsis"/>
+                                <ScrollViewer MaxHeight="220" VerticalScrollBarVisibility="Auto">
+                                    <ItemsControl x:Name="AppStreamsList">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border CornerRadius="10" Background="#5C151D2D" BorderBrush="#22FFFFFF" BorderThickness="1" Padding="8,6" Margin="0,0,0,4">
+                                                    <StackPanel Spacing="4">
+                                                        <Grid ColumnDefinitions="*,148">
+                                                            <StackPanel VerticalAlignment="Center" Margin="0,0,6,0">
+                                                                <TextBlock Text="{Binding AppName}" FontSize="11.2" FontWeight="SemiBold" Foreground="#F1F5F9" TextTrimming="CharacterEllipsis"/>
+                                                                <TextBlock Text="{Binding RouteLabel}" FontSize="9" Foreground="#34D399" TextTrimming="CharacterEllipsis"/>
+                                                            </StackPanel>
+                                                            <ComboBox Grid.Column="1"
+                                                                      ItemsSource="{Binding Options}"
+                                                                      SelectedIndex="{Binding SelectedIndex, Mode=OneWay}"
+                                                                      Tag="{Binding StreamIndex}"
+                                                                      FontSize="10.5"
+                                                                      SelectionChanged="AppSinkCombo_SelectionChanged"/>
+                                                        </Grid>
+                                                        <Grid ColumnDefinitions="Auto,Auto,*,36">
+                                                            <TextBlock Text="Vol" FontSize="9.5" Foreground="#94A3B8" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                                                            <ToggleButton Grid.Column="1"
+                                                                          Content="Mute"
+                                                                          IsChecked="{Binding IsMuted, Mode=OneWay}"
+                                                                          Tag="{Binding}"
+                                                                          FontSize="9"
+                                                                          Padding="5,1"
+                                                                          Margin="0,0,5,0"
+                                                                          Click="AppStreamMute_Click"/>
+                                                            <Slider Grid.Column="2"
+                                                                    Minimum="0"
+                                                                    Maximum="100"
+                                                                    Value="{Binding VolumePercent, Mode=OneWay}"
+                                                                    Tag="{Binding}"
+                                                                    ValueChanged="AppStreamVol_Changed"/>
+                                                            <TextBlock Grid.Column="3"
+                                                                       Text="{Binding VolumeLabel, Mode=OneWay}"
+                                                                       FontSize="9.5"
+                                                                       Foreground="#CBD5E1"
+                                                                       HorizontalAlignment="Right"
+                                                                       VerticalAlignment="Center"/>
+                                                        </Grid>
                                                     </StackPanel>
-                                                    <ComboBox Grid.Column="1"
-                                                              ItemsSource="{Binding Options}"
-                                                              SelectedIndex="{Binding SelectedIndex, Mode=OneWay}"
-                                                              Tag="{Binding StreamIndex}"
-                                                              FontSize="10.5"
-                                                              SelectionChanged="AppSinkCombo_SelectionChanged"/>
-                                                </Grid>
-                                            </Border>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </ScrollViewer>
                             </StackPanel>
                         </StackPanel>
 
@@ -397,7 +431,7 @@
                                     <CheckBox x:Name="HideMusicCheck" Grid.Column="1" IsChecked="True" Content="Hide music to tray" FontSize="10" IsCheckedChanged="SettingsCheck_Changed"/>
                                 </Grid>
                                 <CheckBox x:Name="ShowBrightnessCheck" IsChecked="False" Content="Screen brightness sliders (Battery tab)" FontSize="10" IsCheckedChanged="SettingsCheck_Changed"/>
-                                <TextBlock x:Name="StatusBanner" Text="AuxHop Linux v1.8.4" FontSize="9.5" Foreground="#93C5FD" TextTrimming="CharacterEllipsis"/>
+                                <TextBlock x:Name="StatusBanner" Text="AuxHop Linux v1.8.5" FontSize="9.5" Foreground="#93C5FD" TextTrimming="CharacterEllipsis"/>
                             </StackPanel>
                         </Border>
                     </StackPanel>

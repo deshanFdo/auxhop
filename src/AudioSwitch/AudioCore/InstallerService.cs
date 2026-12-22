@@ -18,7 +18,7 @@ internal sealed record InstallOptions(
 internal static class InstallerService
 {
     public const string AppDisplayName = "AuxHop";
-    public const string AppVersion = "1.8.4";
+    public const string AppVersion = "1.8.5";
     public const string PublisherName = "AuxHop Labs";
     public const string RepoUrl = "https://github.com/deshanFdo/auxhop";
 

@@ -505,6 +505,24 @@ internal interface IAudioSessionControl2
     int SetDuckingPreference(bool optOut);
 }
 
+[ComImport]
+[Guid("87CE5498-68D6-44E5-9215-6DA47EF883D8")]
+[InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+internal interface ISimpleAudioVolume
+{
+    [PreserveSig]
+    int SetMasterVolume([In] float fLevel, [In] ref Guid EventContext);
+
+    [PreserveSig]
+    int GetMasterVolume([Out] out float pfLevel);
+
+    [PreserveSig]
+    int SetMute([In, MarshalAs(UnmanagedType.Bool)] bool bMute, [In] ref Guid EventContext);
+
+    [PreserveSig]
+    int GetMute([Out, MarshalAs(UnmanagedType.Bool)] out bool pbMute);
+}
+
 [StructLayout(LayoutKind.Sequential)]
 internal struct WaveFormatEx
 {

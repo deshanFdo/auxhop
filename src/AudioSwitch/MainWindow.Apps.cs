@@ -1,5 +1,8 @@
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using AudioSwitch.AudioCore;
 
@@ -7,21 +10,58 @@ namespace AudioSwitch;
 
 public partial class MainWindow
 {
-    private const int MaxDisplayedAppRoutes = 5;
+    private const int MaxDisplayedAppRoutes = 12;
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Slider, object> _hookedAppVolumeSliders = new();
 
     internal sealed record AppEndpointOption(string? EndpointId, string Label)
     {
         public override string ToString() => Label;
     }
 
-    internal sealed class AppRouteRowVm
+    internal sealed class AppRouteRowVm : INotifyPropertyChanged
     {
+        private int _volumePercent = 100;
+        private bool _isMuted;
+
         public string ProcessName { get; init; } = string.Empty;
         public string DisplayName { get; init; } = string.Empty;
         public string SubtitleText { get; init; } = string.Empty;
         public Brush SubtitleBrush { get; init; } = ThemeManager.Current.TextMutedBrush;
         public IReadOnlyList<AppEndpointOption> EndpointOptions { get; init; } = Array.Empty<AppEndpointOption>();
         public int SelectedOptionIndex { get; init; }
+        public bool HasVolumeControl { get; init; }
+        public Visibility VolumeRowVisibility => HasVolumeControl ? Visibility.Visible : Visibility.Collapsed;
+
+        public int VolumePercent
+        {
+            get => _volumePercent;
+            set
+            {
+                int clamped = Math.Clamp(value, 0, 100);
+                if (_volumePercent == clamped) return;
+                _volumePercent = clamped;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(VolumeLabel));
+            }
+        }
+
+        public bool IsMuted
+        {
+            get => _isMuted;
+            set
+            {
+                if (_isMuted == value) return;
+                _isMuted = value;
+                OnPropertyChanged();
+            }
+        }
+
+        public string VolumeLabel => $"{_volumePercent}%";
+
+        public event PropertyChangedEventHandler? PropertyChanged;
+
+        private void OnPropertyChanged([CallerMemberName] string? propertyName = null)
+            => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
     }
 
     private void AppsTabBtn_Click(object sender, RoutedEventArgs e) => SwitchTab(AudioSubTab.Apps);
@@ -254,7 +294,10 @@ public partial class MainWindow
                             ? ThemeManager.Current.TextPrimaryBrush
                             : ThemeManager.Current.TextMutedBrush,
                     EndpointOptions = options,
-                    SelectedOptionIndex = selectedIdx
+                    SelectedOptionIndex = selectedIdx,
+                    HasVolumeControl = app.HasVolumeControl,
+                    VolumePercent = app.VolumePercent,
+                    IsMuted = app.IsMuted
                 });
             }
 
@@ -269,6 +312,43 @@ public partial class MainWindow
         {
             _isUpdatingUi = prevUpdating;
         }
+    }
+
+    private void AppVolumeSlider_Loaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is Slider slider && !_hookedAppVolumeSliders.TryGetValue(slider, out _))
+        {
+            _hookedAppVolumeSliders.Add(slider, new object());
+            AttachContinuousDragSlider(slider);
+        }
+    }
+
+    private void AppVolumeSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_isUpdatingUi) return;
+        if (sender is not Slider slider || !slider.IsLoaded) return;
+        if (slider.Tag is not AppRouteRowVm row || !row.HasVolumeControl) return;
+
+        int pct = Math.Clamp((int)Math.Round(e.NewValue), 0, 100);
+        if (row.VolumePercent == pct) return;
+
+        row.VolumePercent = pct;
+        if (pct > 0 && row.IsMuted)
+        {
+            row.IsMuted = false;
+        }
+        _appRouter.SetAppVolume(row.ProcessName, pct);
+    }
+
+    private void AppMuteToggle_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdatingUi) return;
+        if (sender is not ToggleButton toggle || toggle.Tag is not AppRouteRowVm row) return;
+
+        bool mute = toggle.IsChecked == true;
+        row.IsMuted = mute;
+        _appRouter.SetAppMute(row.ProcessName, mute);
+        SetStatus(mute ? $"Muted {row.DisplayName}." : $"Unmuted {row.DisplayName}.");
     }
 
     private List<AppEndpointOption> BuildAppRenderOptions()

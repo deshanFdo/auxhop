@@ -18,13 +18,47 @@ public partial class MainWindow : Window
         public override string ToString() => Label;
     }
 
-    private sealed class AppStreamRowVm
+    private sealed class AppStreamRowVm : System.ComponentModel.INotifyPropertyChanged
     {
+        private int _volumePercent = 100;
+        private bool _isMuted;
+
         public uint StreamIndex { get; init; }
         public string AppName { get; init; } = string.Empty;
         public string RouteLabel { get; init; } = string.Empty;
         public IReadOnlyList<SinkChoice> Options { get; init; } = Array.Empty<SinkChoice>();
         public int SelectedIndex { get; init; }
+
+        public int VolumePercent
+        {
+            get => _volumePercent;
+            set
+            {
+                int clamped = Math.Clamp(value, 0, 100);
+                if (_volumePercent == clamped) return;
+                _volumePercent = clamped;
+                OnPropertyChanged(nameof(VolumePercent));
+                OnPropertyChanged(nameof(VolumeLabel));
+            }
+        }
+
+        public bool IsMuted
+        {
+            get => _isMuted;
+            set
+            {
+                if (_isMuted == value) return;
+                _isMuted = value;
+                OnPropertyChanged(nameof(IsMuted));
+            }
+        }
+
+        public string VolumeLabel => $"{_volumePercent}%";
+
+        public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
+
+        private void OnPropertyChanged(string propertyName)
+            => PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(propertyName));
     }
 
     private sealed class BtBatteryRowVm
@@ -151,7 +185,7 @@ public partial class MainWindow : Window
             _isUpdatingUi = false;
 
             var ver = typeof(MainWindow).Assembly.GetName().Version;
-            string verLabel = ver is { Major: > 0 } ? $"{ver.Major}.{ver.Minor}.{Math.Max(0, ver.Build)}" : "1.8.4";
+            string verLabel = ver is { Major: > 0 } ? $"{ver.Major}.{ver.Minor}.{Math.Max(0, ver.Build)}" : "1.8.5";
             StatusBanner.Text = $"AuxHop Linux v{verLabel}";
 
             if (_settings.ShowScreenBrightness)
@@ -546,6 +580,8 @@ public partial class MainWindow : Window
             SpeakersCard.IsVisible = _speakersSink != null;
             SpeakersNameText.Text = _speakersSink?.FriendlyName ?? "Built-in Speakers";
             SpeakersToggle.IsChecked = _speakersSink is { IsDefault: true, IsMuted: false };
+            SpeakersVolSlider.Value = _speakersSink?.VolumePercent ?? 0;
+            SpeakersVolLabel.Text = $"{_speakersSink?.VolumePercent ?? 0}%";
 
             BtMicText.Text = _btMic?.FriendlyName ?? "No Bluetooth mic";
             BtMicToggle.IsEnabled = _btMic != null;
@@ -626,6 +662,14 @@ public partial class MainWindow : Window
         int pct = (int)Math.Round(e.NewValue);
         BtVolLabel.Text = $"{pct}%";
         _audio.SetVolume(_btSink.Name, pct);
+    }
+
+    private void SpeakersVol_Changed(object? sender, Avalonia.Controls.Primitives.RangeBaseValueChangedEventArgs e)
+    {
+        if (_isUpdatingUi || _speakersSink == null) return;
+        int pct = (int)Math.Round(e.NewValue);
+        SpeakersVolLabel.Text = $"{pct}%";
+        _audio.SetVolume(_speakersSink.Name, pct);
     }
 
     private void MirrorBtn_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
@@ -712,7 +756,7 @@ public partial class MainWindow : Window
             var options = _sinks.Select(s => new SinkChoice(s.Name, s.FriendlyName)).ToList();
             var rows = new List<AppStreamRowVm>();
 
-            foreach (var inp in inputs.Take(5))
+            foreach (var inp in inputs.Take(12))
             {
                 int idx = options.FindIndex(o => o.Name.Equals(inp.CurrentSinkOrSourceName, StringComparison.OrdinalIgnoreCase));
                 rows.Add(new AppStreamRowVm
@@ -721,7 +765,9 @@ public partial class MainWindow : Window
                     AppName = inp.AppName,
                     RouteLabel = idx >= 0 ? options[idx].Label : inp.CurrentSinkOrSourceName,
                     Options = options,
-                    SelectedIndex = Math.Max(0, idx)
+                    SelectedIndex = Math.Max(0, idx),
+                    VolumePercent = inp.VolumePercent,
+                    IsMuted = inp.IsMuted
                 });
             }
 
@@ -744,6 +790,29 @@ public partial class MainWindow : Window
         _audio.MoveAppOutput(streamId, choice.Name);
         StatusBanner.Text = $"Routed stream to {choice.Label}";
         RefreshAppStreams();
+    }
+
+    private void AppStreamVol_Changed(object? sender, Avalonia.Controls.Primitives.RangeBaseValueChangedEventArgs e)
+    {
+        if (_isUpdatingUi) return;
+        if (sender is not Slider slider || slider.Tag is not AppStreamRowVm row) return;
+        int pct = Math.Clamp((int)Math.Round(e.NewValue), 0, 100);
+        if (row.VolumePercent == pct) return;
+
+        row.VolumePercent = pct;
+        if (pct > 0 && row.IsMuted) row.IsMuted = false;
+        _audio.SetSinkInputVolume(row.StreamIndex, pct);
+    }
+
+    private void AppStreamMute_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (_isUpdatingUi) return;
+        if (sender is not Avalonia.Controls.Primitives.ToggleButton toggle || toggle.Tag is not AppStreamRowVm row) return;
+
+        bool mute = toggle.IsChecked == true;
+        row.IsMuted = mute;
+        _audio.SetSinkInputMute(row.StreamIndex, mute);
+        StatusBanner.Text = mute ? $"Muted {row.AppName}." : $"Unmuted {row.AppName}.";
     }
 
     private void ApplyMediaSnapshot(LinuxMediaSnapshot snap)

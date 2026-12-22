@@ -1516,9 +1516,7 @@ public partial class MainWindow : Window
         AuxBadge.Visibility = isOn ? Visibility.Visible : Visibility.Collapsed;
         AuxCard.BorderBrush = CardBorderBrush(isOn);
 
-        AuxVolumeRow.Visibility = _auxEndpoint.IsActive && (_auxEndpoint.IsDefaultPlayback || _mirror.IsRunning)
-            ? Visibility.Visible
-            : Visibility.Collapsed;
+        AuxVolumeRow.Visibility = _auxEndpoint.IsActive ? Visibility.Visible : Visibility.Collapsed;
         AuxMeterTrack.Visibility = isOn ? Visibility.Visible : Visibility.Collapsed;
         if (_auxEndpoint.IsActive)
         {
@@ -1573,9 +1571,7 @@ public partial class MainWindow : Window
         BtBadge.Visibility = isOn ? Visibility.Visible : Visibility.Collapsed;
         BtCard.BorderBrush = CardBorderBrush(isOn);
 
-        BtVolumeRow.Visibility = _selectedBtEndpoint.IsActive && (_selectedBtEndpoint.IsDefaultPlayback || _mirror.IsRunning)
-            ? Visibility.Visible
-            : Visibility.Collapsed;
+        BtVolumeRow.Visibility = _selectedBtEndpoint.IsActive ? Visibility.Visible : Visibility.Collapsed;
         BtMeterTrack.Visibility = isOn ? Visibility.Visible : Visibility.Collapsed;
         BtConnectSettingsBtn.Visibility = _selectedBtEndpoint.IsActive ? Visibility.Collapsed : Visibility.Visible;
         BtConnectSettingsBtn.Content = $"Connect {_selectedBtEndpoint.ShortName}";
@@ -1605,9 +1601,7 @@ public partial class MainWindow : Window
         SpeakersStatus.Text = _speakersEndpoint.StateLabel;
         SpeakersCard.BorderBrush = CardBorderBrush(isOn);
 
-        SpeakersVolumeRow.Visibility = _speakersEndpoint.IsActive && (_speakersEndpoint.IsDefaultPlayback || _mirror.IsRunning)
-            ? Visibility.Visible
-            : Visibility.Collapsed;
+        SpeakersVolumeRow.Visibility = _speakersEndpoint.IsActive ? Visibility.Visible : Visibility.Collapsed;
         if (_speakersEndpoint.IsActive)
         {
             SpeakersVolumeSlider.Value = _speakersEndpoint.VolumePercent;
@@ -2714,12 +2708,43 @@ public partial class MainWindow : Window
         if (endpoint is not { IsActive: true }) return;
         endpoint.VolumePercent = pct;
         _router.SetVolume(endpoint.Id, pct);
+        if (pct > 0 && endpoint.IsMuted)
+        {
+            endpoint.IsMuted = false;
+            _router.SetMute(endpoint.Id, false);
+            SyncOutputMuteToggleUi(endpoint);
+        }
         if (endpoint.IsDefaultPlayback || _mirror.IsRunning)
         {
             _peakSampler.ApplyVolumeHint(endpoint.Id, pct / 100f, endpoint.IsMuted);
             if (pct == 0) _smoothedOutLevel = 0.0;
             else _smoothedOutLevel = Math.Min(_smoothedOutLevel, _peakSampler.LatestOutPeak);
             RenderCurrentOutMeterVisuals();
+        }
+    }
+
+    private void SyncOutputMuteToggleUi(AudioEndpointInfo endpoint)
+    {
+        bool prev = _isUpdatingUi;
+        _isUpdatingUi = true;
+        try
+        {
+            if (_auxEndpoint != null && string.Equals(_auxEndpoint.Id, endpoint.Id, StringComparison.OrdinalIgnoreCase))
+            {
+                AuxMuteToggle.IsChecked = endpoint.IsMuted;
+            }
+            else if (_selectedBtEndpoint != null && string.Equals(_selectedBtEndpoint.Id, endpoint.Id, StringComparison.OrdinalIgnoreCase))
+            {
+                BtMuteToggle.IsChecked = endpoint.IsMuted;
+            }
+            else if (_speakersEndpoint != null && string.Equals(_speakersEndpoint.Id, endpoint.Id, StringComparison.OrdinalIgnoreCase))
+            {
+                SpeakersMuteToggle.IsChecked = endpoint.IsMuted;
+            }
+        }
+        finally
+        {
+            _isUpdatingUi = prev;
         }
     }
 
