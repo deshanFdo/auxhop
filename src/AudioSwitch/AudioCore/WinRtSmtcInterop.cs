@@ -798,7 +798,7 @@ internal static class WinRtSmtcInterop
             }
         }
 
-        public async Task<(string Title, string Artist, byte[]? ThumbnailBytes)?> TryGetMediaPropertiesAsync()
+        public async Task<(string Title, string Artist, string Album, byte[]? ThumbnailBytes)?> TryGetMediaPropertiesAsync()
         {
             if (_disposed || _ptr == IntPtr.Zero) return null;
             if (!InvokeTryOutPtr(_ptr, 7, out IntPtr op)) return null;
@@ -810,6 +810,7 @@ internal static class WinRtSmtcInterop
             {
                 string title = InvokeTryOutPtr(props, 6, out IntPtr hTitle) ? ReadAndFreeHString(hTitle) : string.Empty;
                 string artist = InvokeTryOutPtr(props, 9, out IntPtr hArtist) ? ReadAndFreeHString(hArtist) : string.Empty;
+                string album = InvokeTryOutPtr(props, 10, out IntPtr hAlbum) ? ReadAndFreeHString(hAlbum) : string.Empty;
 
                 byte[]? thumbBytes = null;
                 if (InvokeTryOutPtr(props, 15, out IntPtr thumbRef))
@@ -824,7 +825,7 @@ internal static class WinRtSmtcInterop
                     }
                 }
 
-                return (title, artist, thumbBytes);
+                return (title, artist, album, thumbBytes);
             }
             finally
             {

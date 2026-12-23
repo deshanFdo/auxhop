@@ -40,7 +40,7 @@
 
                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
                     <TextBlock Text="AUXHOP" FontSize="15.5" FontWeight="Bold" Foreground="{DynamicResource BrushTextPrimary}"/>
-                    <TextBlock x:Name="SubtitleText" Text="HARDWARE AUDIO DOCK · v1.8.5 (WIN64)" FontSize="10" Foreground="{DynamicResource BrushTextMuted}"/>
+                    <TextBlock x:Name="SubtitleText" Text="HARDWARE AUDIO DOCK · v1.8.6 (WIN64)" FontSize="10" Foreground="{DynamicResource BrushTextMuted}"/>
                 </StackPanel>
 
                 <Button Grid.Column="2" Style="{StaticResource IconButtonStyle}" ToolTip="Close" Click="CloseBtn_Click">
