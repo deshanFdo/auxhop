@@ -185,7 +185,7 @@ public partial class MainWindow : Window
             _isUpdatingUi = false;
 
             var ver = typeof(MainWindow).Assembly.GetName().Version;
-            string verLabel = ver is { Major: > 0 } ? $"{ver.Major}.{ver.Minor}.{Math.Max(0, ver.Build)}" : "1.8.5";
+            string verLabel = ver is { Major: > 0 } ? $"{ver.Major}.{ver.Minor}.{Math.Max(0, ver.Build)}" : "1.8.6";
             StatusBanner.Text = $"AuxHop Linux v{verLabel}";
 
             if (_settings.ShowScreenBrightness)

@@ -88,17 +88,6 @@ public partial class App : System.Windows.Application
             return;
         }
 
-        if (InstallerService.IsLaunchedAsSetup(e.Args))
-        {
-            base.OnStartup(e);
-            var setupSettings = IslandSettings.Load();
-            ThemeManager.Apply(Resources, setupSettings.Theme, setupSettings.Accent);
-            var setupWindow = new SetupWindow();
-            MainWindow = setupWindow;
-            setupWindow.Show();
-            return;
-        }
-
         if (!isSmokeTest && !InstallerService.VerifyInstalledBinaryIntegrity())
         {
             var res = System.Windows.MessageBox.Show(
@@ -145,7 +134,7 @@ public partial class App : System.Windows.Application
             var (otherMaxVer, otherPaths) = InstallerService.GetOtherRunningInstances();
             if ((!InstallerService.IsRunningFromInstallDir() || isUpdatedLaunch)
                 && otherMaxVer != null
-                && (otherMaxVer < currentVersion || (isUpdatedLaunch && otherMaxVer <= currentVersion)))
+                && (otherMaxVer < currentVersion || (isUpdatedLaunch && otherMaxVer < currentVersion)))
             {
                 // A newer AuxHop version was downloaded/launched while an older version is still running:
                 // stop the older process, delete its binary, and take over cleanly.
@@ -178,25 +167,27 @@ public partial class App : System.Windows.Application
                     InstallerService.RepointShortcutsIfTargetMatches(Environment.ProcessPath, InstallerService.DefaultExePath);
                 }
 
-                try
-                {
-                    using var client = new NamedPipeClientStream(".", WakePipeName, PipeDirection.Out);
-                    client.Connect(400);
-                }
-                catch
-                {
-                    // Ignore if existing instance is closing
-                }
-
                 if (!string.IsNullOrWhiteSpace(cleanupOldPath))
                 {
                     await Task.Delay(400);
                     InstallerService.CleanupSupersededBinaries(currentVersion, cleanupOldPath, includeDefaultUserDirs: false);
                 }
 
+                // Silently ignore duplicate openings when AuxHop is already running.
                 Shutdown(0);
                 return;
             }
+        }
+
+        if (InstallerService.IsLaunchedAsSetup(e.Args))
+        {
+            base.OnStartup(e);
+            var setupSettings = IslandSettings.Load();
+            ThemeManager.Apply(Resources, setupSettings.Theme, setupSettings.Accent);
+            var setupWindow = new SetupWindow();
+            MainWindow = setupWindow;
+            setupWindow.Show();
+            return;
         }
 
         // If launched from outside the managed install directory (e.g., Downloads), automatically install/upgrade
@@ -208,7 +199,6 @@ public partial class App : System.Windows.Application
 
             if (!installedExists || installedVer == null)
             {
-                ReleaseInstanceMutexForHandoff();
                 try
                 {
                     await InstallerService.InstallAsync(
@@ -218,13 +208,14 @@ public partial class App : System.Windows.Application
                             LaunchOnStartup: true,
                             LaunchAfterInstall: true));
                     InstallerService.RepointShortcutsIfTargetMatches(Environment.ProcessPath, InstallerService.DefaultExePath);
+                    ReleaseInstanceMutexForHandoff();
                     InstallerService.LaunchInstalledApp("--expand");
                     Shutdown(0);
                     return;
                 }
                 catch
                 {
-                    TryAcquireInstanceMutex(activeMutexName, out _instanceMutex);
+                    if (_instanceMutex == null) TryAcquireInstanceMutex(activeMutexName, out _instanceMutex);
                 }
             }
             else if (installedVer < currentVersion)
@@ -347,17 +338,7 @@ public partial class App : System.Windows.Application
                         pipeSecurity);
 
                     await server.WaitForConnectionAsync(token);
-
-                    _ = Dispatcher.BeginInvoke(() =>
-                    {
-                        if (window.WindowState == WindowState.Minimized)
-                        {
-                            window.WindowState = WindowState.Normal;
-                        }
-                        window.Show();
-                        window.Activate();
-                        window.ExpandIslandFromWake();
-                    });
+                    // Intentionally keep the single running instance unchanged when another launch attempts to wake it.
                 }
                 catch (OperationCanceledException)
                 {

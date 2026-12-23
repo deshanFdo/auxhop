@@ -3190,6 +3190,14 @@ public partial class MainWindow : Window
                           && _lastMedia.IsPlaying
                           && _lastMedia.Duration > TimeSpan.Zero;
 
+        TimeSpan desiredInterval = _lyricsOpen && _lyricsResult is { Found: true, Synced: true }
+            ? TimeSpan.FromMilliseconds(200)
+            : TimeSpan.FromMilliseconds(500);
+        if (_mediaProgressTimer.Interval != desiredInterval)
+        {
+            _mediaProgressTimer.Interval = desiredInterval;
+        }
+
         if (shouldTick)
         {
             if (!_mediaProgressTimer.IsEnabled)

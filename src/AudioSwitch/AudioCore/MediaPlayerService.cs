@@ -13,7 +13,8 @@ internal sealed record MediaSessionSnapshot(
     TimeSpan Position,
     TimeSpan Duration,
     DateTimeOffset LastUpdatedTime,
-    double PlaybackRate);
+    double PlaybackRate,
+    string Album = "");
 
 internal static class MediaTimelineHelper
 {
@@ -719,6 +720,7 @@ internal sealed class MediaPlayerService : IDisposable
 
             string title = props?.Title ?? string.Empty;
             string artist = props?.Artist ?? string.Empty;
+            string album = props?.Album ?? string.Empty;
             string source = FormatSourceName(session.SourceAppUserModelId);
 
             // Prevent delayed pre-seek SMTC timeline events from snapping the scrubber back right after a seek.
@@ -764,7 +766,7 @@ internal sealed class MediaPlayerService : IDisposable
                 }
             }
 
-            Current = new MediaSessionSnapshot(true, title, artist, source, isPlaying, thumb, relPos, duration, lastUpdated, rate);
+            Current = new MediaSessionSnapshot(true, title, artist, source, isPlaying, thumb, relPos, duration, lastUpdated, rate, album);
             MediaUpdated?.Invoke(Current);
         }
         catch

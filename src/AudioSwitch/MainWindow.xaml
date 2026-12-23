@@ -1149,7 +1149,15 @@
                                                             <ColumnDefinition Width="Auto"/>
                                                         </Grid.ColumnDefinitions>
                                                         <TextBlock x:Name="MediaLyricsModeTag" Grid.Column="0" Visibility="Collapsed" Text="Unsynced lyrics · scroll" FontSize="8.5" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextMuted}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                                                        <Button x:Name="MediaLyricsToggleSearchBtn" Grid.Column="1" Visibility="Collapsed" Content="Search Web" Padding="6,1.5" FontSize="8.2" FontWeight="SemiBold" Style="{StaticResource GlassActionButtonStyle}" Click="MediaLyricsToggleSearchBtn_Click"/>
+                                                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                                            <StackPanel x:Name="MediaLyricsSyncControls" Orientation="Horizontal" Visibility="Collapsed" Margin="0,0,4,0">
+                                                                <Button x:Name="MediaLyricsOffsetMinusBtn" Content="-0.5s" ToolTip="Show lyrics 0.5s earlier" Padding="5,1.5" FontSize="8.0" FontWeight="SemiBold" Style="{StaticResource GlassActionButtonStyle}" Click="MediaLyricsOffsetMinusBtn_Click"/>
+                                                                <Button x:Name="MediaLyricsOffsetResetBtn" Content="0.0s" ToolTip="Click to reset lyrics timing offset" Padding="5,1.5" Margin="2,0" FontSize="8.0" FontWeight="SemiBold" Style="{StaticResource GlassActionButtonStyle}" Click="MediaLyricsOffsetResetBtn_Click"/>
+                                                                <Button x:Name="MediaLyricsOffsetPlusBtn" Content="+0.5s" ToolTip="Show lyrics 0.5s later" Padding="5,1.5" FontSize="8.0" FontWeight="SemiBold" Style="{StaticResource GlassActionButtonStyle}" Click="MediaLyricsOffsetPlusBtn_Click"/>
+                                                            </StackPanel>
+                                                            <Button x:Name="MediaLyricsNextBtn" Visibility="Collapsed" Content="Next" ToolTip="Wrong lyrics or timing? Try next match" Padding="6,1.5" Margin="0,0,4,0" FontSize="8.2" FontWeight="SemiBold" Style="{StaticResource GlassActionButtonStyle}" Click="MediaLyricsNextBtn_Click"/>
+                                                            <Button x:Name="MediaLyricsToggleSearchBtn" Visibility="Collapsed" Content="Search Web" Padding="6,1.5" FontSize="8.2" FontWeight="SemiBold" Style="{StaticResource GlassActionButtonStyle}" Click="MediaLyricsToggleSearchBtn_Click"/>
+                                                        </StackPanel>
                                                     </Grid>
                                                     <Grid x:Name="MediaLyricsSearchBar" Grid.Row="1" Visibility="Collapsed" Margin="0,0,0,6">
                                                         <Grid.ColumnDefinitions>

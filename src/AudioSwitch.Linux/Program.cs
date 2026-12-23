@@ -51,8 +51,37 @@ internal static class Program
             return 1;
         }
 
+        using var instanceLock = TryAcquireInstanceLock(out bool lockSupported);
+        if (lockSupported && instanceLock == null)
+        {
+            // Silently ignore duplicate openings when AuxHop is already running.
+            return 0;
+        }
+
         BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
         return 0;
+    }
+
+    private static FileStream? TryAcquireInstanceLock(out bool lockSupported)
+    {
+        try
+        {
+            Directory.CreateDirectory(LinuxSettings.ConfigDir);
+            string lockPath = Path.Combine(LinuxSettings.ConfigDir, ".instance.lock");
+            var fs = new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            lockSupported = true;
+            return fs;
+        }
+        catch (IOException)
+        {
+            lockSupported = true;
+            return null;
+        }
+        catch
+        {
+            lockSupported = false;
+            return null;
+        }
     }
 
     public static AppBuilder BuildAvaloniaApp()
@@ -66,7 +95,7 @@ internal static class Program
         var v = typeof(Program).Assembly.GetName().Version;
         if (v is { Major: > 0 })
             return $"{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}";
-        return "1.8.5";
+        return "1.8.6";
     }
 
     private static void PrintUsage()
