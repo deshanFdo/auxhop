@@ -1,11 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Input;
-using System.Windows.Interop;
-using System.Windows.Media;
-using System.Windows.Shapes;
+using AudioSwitch.AudioCore;
+using AudioSwitch.NativeUi;
 
 namespace AudioSwitch;
 
@@ -98,11 +94,9 @@ internal static class DvdScreensaverCoordinator
         var monitors = EnumerateMonitors();
         if (monitors.Count == 0)
         {
-            monitors.Add(new MonitorRect(
-                0,
-                0,
-                Math.Max(800, (int)Math.Round(SystemParameters.PrimaryScreenWidth)),
-                Math.Max(600, (int)Math.Round(SystemParameters.PrimaryScreenHeight))));
+            int sw = Math.Max(800, GetSystemMetrics(0));
+            int sh = Math.Max(600, GetSystemMetrics(1));
+            monitors.Add(new MonitorRect(0, 0, sw, sh));
         }
 
         for (int i = 0; i < monitors.Count; i++)
@@ -113,12 +107,7 @@ internal static class DvdScreensaverCoordinator
 
         for (int i = 0; i < ActiveWindows.Count; i++)
         {
-            ActiveWindows[i].Show();
-            if (i == 0)
-            {
-                ActiveWindows[i].Activate();
-                ActiveWindows[i].Focus();
-            }
+            ActiveWindows[i].ShowWindowTopmost(activate: i == 0);
         }
     }
 
@@ -177,6 +166,9 @@ internal static class DvdScreensaverCoordinator
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern bool GetMonitorInfoW(IntPtr hMonitor, ref NativeMonitorInfo lpmi);
 
+    [DllImport("user32.dll")]
+    private static extern int GetSystemMetrics(int nIndex);
+
     [StructLayout(LayoutKind.Sequential)]
     internal struct NativeRect
     {
@@ -196,58 +188,75 @@ internal static class DvdScreensaverCoordinator
     }
 }
 
-internal sealed class DvdScreensaverWindow : Window
+/// <summary>
+/// Pure Win32 + GDI+ full-screen DVD sleep screensaver using minimal dirty-region blits (&lt;0.5% CPU).
+/// </summary>
+internal sealed class DvdScreensaverWindow
 {
-    private static readonly System.Windows.Media.Color[] DvdPalette =
+    private static readonly UiColor[] DvdPalette =
     [
-        System.Windows.Media.Color.FromRgb(255, 77, 41),   // Vermilion
-        System.Windows.Media.Color.FromRgb(0, 229, 255),   // Cyan
-        System.Windows.Media.Color.FromRgb(34, 197, 94),   // Phosphor Green
-        System.Windows.Media.Color.FromRgb(236, 72, 153),  // Neon Magenta
-        System.Windows.Media.Color.FromRgb(245, 158, 11),  // Amber Gold
-        System.Windows.Media.Color.FromRgb(59, 130, 246),  // Cobalt Blue
-        System.Windows.Media.Color.FromRgb(168, 85, 247)   // Violet
+        UiColor.FromRgb(255, 77, 41),   // Vermilion
+        UiColor.FromRgb(0, 229, 255),   // Cyan
+        UiColor.FromRgb(34, 197, 94),   // Phosphor Green
+        UiColor.FromRgb(236, 72, 153),  // Neon Magenta
+        UiColor.FromRgb(245, 158, 11),  // Amber Gold
+        UiColor.FromRgb(59, 130, 246),  // Cobalt Blue
+        UiColor.FromRgb(168, 85, 247)   // Violet
     ];
 
-    private static readonly SolidColorBrush[] DvdPaletteBrushes = BuildFrozenBrushes();
-
-    private static SolidColorBrush[] BuildFrozenBrushes()
-    {
-        var arr = new SolidColorBrush[DvdPalette.Length];
-        for (int i = 0; i < DvdPalette.Length; i++)
-        {
-            var b = new SolidColorBrush(DvdPalette[i]);
-            b.Freeze();
-            arr[i] = b;
-        }
-        return arr;
-    }
+    private const uint WsPopup = 0x80000000;
+    private const uint WsExTopmost = 0x00000008;
+    private const uint WsExToolWindow = 0x00000080;
+    private const int WmPaint = 0x000F;
+    private const int WmEraseBkgnd = 0x0014;
+    private const int WmSetCursor = 0x0020;
+    private const int WmKeyDown = 0x0100;
+    private const int WmSysKeyDown = 0x0104;
+    private const int WmMouseMove = 0x0200;
+    private const int WmLButtonDown = 0x0201;
+    private const int WmRButtonDown = 0x0204;
+    private const int WmMButtonDown = 0x0207;
+    private const int WmDestroy = 0x0002;
+    private const uint SwpShowWindow = 0x0040;
+    private const uint SwpNoActivate = 0x0010;
+    private static readonly IntPtr HwndTopmost = new(-1);
 
     private const double BaseLogoWidth = 178.0;
     private const double BaseLogoHeight = 88.0;
     private const long GracePeriodMs = 280;
+    private const int Srccopy = 0x00CC0020;
+
+    private static string? _className;
+    private static IntPtr _blackBrush;
+    private static readonly WndProcInstanceMap InstanceMap = new();
 
     private readonly DvdScreensaverCoordinator.MonitorRect _monitor;
     private readonly Action _requestWake;
-    private readonly Canvas _stage = new() { Background = System.Windows.Media.Brushes.Black };
-    private readonly Grid _logoContainer = new() { Width = BaseLogoWidth, Height = BaseLogoHeight, IsHitTestVisible = false };
-    private readonly TextBlock _dvdTitleText;
-    private readonly Path _discPath;
-    private readonly TextBlock _videoLabelText;
-    private readonly Border _cornerBadge;
-    private readonly TextBlock _cornerBadgeText;
     private readonly Stopwatch _clock = Stopwatch.StartNew();
+    private readonly UiTimer _timer = new() { IntervalMs = 16 };
+    private readonly Win32AppLoop.WndProcDelegate _wndProc;
 
+    private IntPtr _hwnd;
     private DvdBounceState _physics;
     private double _lastFrameSec;
     private double _cornerFlashRemainingSec;
     private double _lastBadgeOpacity = -1.0;
-    private Point? _mouseWakeOrigin;
+    private int _mouseOriginX = int.MinValue;
+    private int _mouseOriginY = int.MinValue;
     private bool _closedSilently;
 
-    private static readonly IntPtr HwndTopmost = new(-1);
-    private const uint SwpNoActivate = 0x0010;
-    private const uint SwpShowWindow = 0x0040;
+    private int _prevLogoX;
+    private int _prevLogoY;
+    private int _prevLogoW;
+    private int _prevLogoH;
+    private bool _hasPrevLogo;
+    private bool _badgeWasVisible;
+
+    private IntPtr _scratchDc;
+    private IntPtr _scratchBmp;
+    private IntPtr _scratchOldBmp;
+    private int _scratchW;
+    private int _scratchH;
 
     public DvdScreensaverWindow(
         DvdScreensaverCoordinator.MonitorRect monitor,
@@ -256,91 +265,10 @@ internal sealed class DvdScreensaverWindow : Window
     {
         _monitor = monitor;
         _requestWake = requestWake;
+        EnsureClassRegistered();
 
-        Title = "AuxHop DVD Sleep";
-        WindowStyle = WindowStyle.None;
-        ResizeMode = ResizeMode.NoResize;
-        AllowsTransparency = false;
-        Background = System.Windows.Media.Brushes.Black;
-        ShowInTaskbar = false;
-        Topmost = true;
-        Cursor = Cursors.None;
-        WindowStartupLocation = WindowStartupLocation.Manual;
-        Left = monitor.Left;
-        Top = monitor.Top;
-        Width = Math.Max(320, monitor.Width);
-        Height = Math.Max(240, monitor.Height);
-
-        var logoStack = new StackPanel
-        {
-            HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
-            VerticalAlignment = System.Windows.VerticalAlignment.Center
-        };
-
-        _dvdTitleText = new TextBlock
-        {
-            Text = "DVD",
-            FontFamily = new System.Windows.Media.FontFamily("Arial Black, Segoe UI, sans-serif"),
-            FontSize = 54,
-            FontWeight = FontWeights.Black,
-            FontStyle = FontStyles.Italic,
-            HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
-            Margin = new Thickness(-6, -8, 0, -10),
-            RenderTransformOrigin = new Point(0.5, 0.5)
-        };
-
-        var discGeometry = new GeometryGroup { FillRule = FillRule.EvenOdd };
-        discGeometry.Children.Add(new EllipseGeometry(new Point(86, 12), 84, 11.5));
-        discGeometry.Children.Add(new EllipseGeometry(new Point(86, 12), 25, 3.8));
-
-        _discPath = new Path
-        {
-            Width = 172,
-            Height = 24,
-            Data = discGeometry,
-            HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
-            Margin = new Thickness(0, 2, 0, 0)
-        };
-
-        _videoLabelText = new TextBlock
-        {
-            Text = "V I D E O",
-            FontFamily = new System.Windows.Media.FontFamily("Consolas, Segoe UI, sans-serif"),
-            FontSize = 11.5,
-            FontWeight = FontWeights.Bold,
-            HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
-            Margin = new Thickness(0, 2, 0, 0)
-        };
-
-        logoStack.Children.Add(_dvdTitleText);
-        logoStack.Children.Add(_discPath);
-        logoStack.Children.Add(_videoLabelText);
-        _logoContainer.Children.Add(logoStack);
-
-        _cornerBadgeText = new TextBlock
-        {
-            Text = "CORNER HIT!",
-            FontFamily = new System.Windows.Media.FontFamily("Consolas, Segoe UI, monospace"),
-            FontSize = 11,
-            FontWeight = FontWeights.Bold,
-            Foreground = System.Windows.Media.Brushes.White
-        };
-
-        _cornerBadge = new Border
-        {
-            CornerRadius = new CornerRadius(5),
-            Padding = new Thickness(10, 4, 10, 4),
-            BorderThickness = new Thickness(1.2),
-            Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(200, 20, 20, 24)),
-            Child = _cornerBadgeText,
-            Opacity = 0,
-            IsHitTestVisible = false
-        };
-
-        _stage.Children.Add(_logoContainer);
-        _stage.Children.Add(_cornerBadge);
-        Content = _stage;
-
+        int w = Math.Max(320, monitor.Width);
+        int h = Math.Max(240, monitor.Height);
         var rng = new Random(HashCode.Combine(Environment.TickCount, seedOffset));
         int startColor = (seedOffset * 2 + rng.Next(DvdPalette.Length)) % DvdPalette.Length;
         double vx = (rng.Next(2) == 0 ? 1 : -1) * 205.0;
@@ -348,97 +276,78 @@ internal sealed class DvdScreensaverWindow : Window
 
         _physics = new DvdBounceState
         {
-            X = Math.Max(20, rng.Next(40, Math.Max(60, (int)Math.Min(420, Width - BaseLogoWidth - 20)))),
-            Y = Math.Max(20, rng.Next(40, Math.Max(60, (int)Math.Min(320, Height - BaseLogoHeight - 20)))),
+            X = Math.Max(20, rng.Next(40, Math.Max(60, (int)Math.Min(420, w - BaseLogoWidth - 20)))),
+            Y = Math.Max(20, rng.Next(40, Math.Max(60, (int)Math.Min(320, h - BaseLogoHeight - 20)))),
             Vx = vx,
             Vy = vy,
-            Width = Width,
-            Height = Height,
+            Width = w,
+            Height = h,
             LogoWidth = BaseLogoWidth,
             LogoHeight = BaseLogoHeight,
             ColorIndex = startColor
         };
 
-        ApplyCurrentColor();
-        UpdateVisualPositions();
+        _wndProc = InstanceWndProc;
+        _hwnd = Win32AppLoop.CreateWindowExW(
+            WsExTopmost | WsExToolWindow,
+            _className!,
+            "AuxHop DVD Sleep",
+            WsPopup,
+            monitor.Left,
+            monitor.Top,
+            w,
+            h,
+            IntPtr.Zero,
+            IntPtr.Zero,
+            Win32AppLoop.GetModuleHandleW(null),
+            IntPtr.Zero);
+        InstanceMap.Register(_hwnd, this);
 
-        Loaded += (_, _) =>
-        {
-            SyncStageSizeToMonitorBounds();
-            _lastFrameSec = _clock.Elapsed.TotalSeconds;
-            CompositionTarget.Rendering += OnRenderFrame;
-        };
+        _timer.Tick += (_, _) => OnTick();
+    }
 
-        PreviewKeyDown += OnWakeInput;
-        PreviewMouseDown += OnWakeInput;
-        PreviewMouseMove += OnPreviewMouseMove;
-        Closed += (_, _) =>
+    public void ShowWindowTopmost(bool activate)
+    {
+        if (_hwnd == IntPtr.Zero) return;
+        _lastFrameSec = _clock.Elapsed.TotalSeconds;
+        SetWindowPos(
+            _hwnd,
+            HwndTopmost,
+            _monitor.Left,
+            _monitor.Top,
+            _monitor.Width,
+            _monitor.Height,
+            SwpShowWindow | (activate ? 0u : SwpNoActivate));
+        if (activate)
         {
-            CompositionTarget.Rendering -= OnRenderFrame;
-            if (!_closedSilently)
-            {
-                _requestWake();
-            }
-        };
+            SetFocus(_hwnd);
+        }
+        SetCursor(IntPtr.Zero);
+        InvalidateRect(_hwnd, IntPtr.Zero, false);
+        _timer.Start();
     }
 
     public void CloseSilently()
     {
         _closedSilently = true;
-        CompositionTarget.Rendering -= OnRenderFrame;
-        if (IsVisible || IsLoaded)
+        _timer.Stop();
+        if (_hwnd != IntPtr.Zero)
         {
-            Close();
+            DestroyWindow(_hwnd);
+            _hwnd = IntPtr.Zero;
         }
+        ReleaseScratchBuffer();
     }
 
-    protected override void OnSourceInitialized(EventArgs e)
+    private void OnTick()
     {
-        base.OnSourceInitialized(e);
-        var hwnd = new WindowInteropHelper(this).Handle;
-        if (hwnd != IntPtr.Zero)
-        {
-            SetWindowPos(
-                hwnd,
-                HwndTopmost,
-                _monitor.Left,
-                _monitor.Top,
-                _monitor.Width,
-                _monitor.Height,
-                SwpShowWindow);
-        }
-    }
-
-    private void SyncStageSizeToMonitorBounds()
-    {
-        double w = ActualWidth > 0 ? ActualWidth : Width;
-        double h = ActualHeight > 0 ? ActualHeight : Height;
-        _physics.Width = Math.Max(BaseLogoWidth + 20, w);
-        _physics.Height = Math.Max(BaseLogoHeight + 20, h);
-        _physics.X = Math.Clamp(_physics.X, 0, Math.Max(0, _physics.Width - _physics.LogoWidth));
-        _physics.Y = Math.Clamp(_physics.Y, 0, Math.Max(0, _physics.Height - _physics.LogoHeight));
-        Canvas.SetLeft(_cornerBadge, Math.Max(16, _physics.Width - 132));
-        Canvas.SetTop(_cornerBadge, 18);
-    }
-
-    private void OnRenderFrame(object? sender, EventArgs e)
-    {
+        if (_hwnd == IntPtr.Zero) return;
         double nowSec = _clock.Elapsed.TotalSeconds;
         double dt = nowSec - _lastFrameSec;
         _lastFrameSec = nowSec;
         if (dt <= 0) return;
 
-        if (_stage.ActualWidth > 0 && Math.Abs(_stage.ActualWidth - _physics.Width) > 2.0)
-        {
-            SyncStageSizeToMonitorBounds();
-        }
-
-        var (hitEdge, cornerHit) = _physics.Advance(dt, DvdPalette.Length);
-        if (hitEdge)
-        {
-            ApplyCurrentColor();
-        }
-
+        var (_, cornerHit) = _physics.Advance(dt, DvdPalette.Length);
         if (cornerHit)
         {
             _cornerFlashRemainingSec = 1.4;
@@ -448,68 +357,334 @@ internal sealed class DvdScreensaverWindow : Window
             _cornerFlashRemainingSec = Math.Max(0, _cornerFlashRemainingSec - dt);
         }
 
-        double targetOpacity = _cornerFlashRemainingSec > 0
+        double badgeOpacity = _cornerFlashRemainingSec > 0
             ? Math.Min(1.0, _cornerFlashRemainingSec / 0.5)
             : 0.0;
-        if (Math.Abs(targetOpacity - _lastBadgeOpacity) > 0.002)
+
+        IntPtr windowDc = GetDC(_hwnd);
+        if (windowDc != IntPtr.Zero)
         {
-            _lastBadgeOpacity = targetOpacity;
-            _cornerBadge.Opacity = targetOpacity;
+            try
+            {
+                DrawLogoFrame(windowDc);
+                bool badgeActive = badgeOpacity > 0.01;
+                if (badgeActive || _badgeWasVisible || Math.Abs(badgeOpacity - _lastBadgeOpacity) > 0.01)
+                {
+                    DrawCornerBadge(windowDc, badgeOpacity);
+                    _badgeWasVisible = badgeActive;
+                    _lastBadgeOpacity = badgeOpacity;
+                }
+            }
+            finally
+            {
+                ReleaseDC(_hwnd, windowDc);
+            }
+        }
+    }
+
+    private void DrawLogoFrame(IntPtr targetDc)
+    {
+        int newX = Math.Max(0, (int)Math.Floor(_physics.X) - 2);
+        int newY = Math.Max(0, (int)Math.Floor(_physics.Y) - 2);
+        int newW = (int)Math.Ceiling(_physics.LogoWidth) + 4;
+        int newH = (int)Math.Ceiling(_physics.LogoHeight) + 4;
+
+        int unionL = _hasPrevLogo ? Math.Min(_prevLogoX, newX) : newX;
+        int unionT = _hasPrevLogo ? Math.Min(_prevLogoY, newY) : newY;
+        int unionR = _hasPrevLogo ? Math.Max(_prevLogoX + _prevLogoW, newX + newW) : newX + newW;
+        int unionB = _hasPrevLogo ? Math.Max(_prevLogoY + _prevLogoH, newY + newH) : newY + newH;
+        int unionW = Math.Max(8, unionR - unionL);
+        int unionH = Math.Max(8, unionB - unionT);
+
+        // If movement wrapped far (should not happen), fall back cleanly.
+        if (unionW > 420 || unionH > 260)
+        {
+            var clearRect = new NativeRect { Left = _prevLogoX, Top = _prevLogoY, Right = _prevLogoX + _prevLogoW, Bottom = _prevLogoY + _prevLogoH };
+            FillRect(targetDc, ref clearRect, _blackBrush);
+            unionL = newX;
+            unionT = newY;
+            unionW = newW;
+            unionH = newH;
         }
 
-        UpdateVisualPositions();
+        EnsureScratchBuffer(targetDc, unionW, unionH);
+        var fullScratch = new NativeRect { Left = 0, Top = 0, Right = unionW, Bottom = unionH };
+        FillRect(_scratchDc, ref fullScratch, _blackBrush);
+
+        float localX = (float)(_physics.X - unionL);
+        float localY = (float)(_physics.Y - unionT);
+        RenderLogoToDc(_scratchDc, localX, localY);
+
+        BitBlt(targetDc, unionL, unionT, unionW, unionH, _scratchDc, 0, 0, Srccopy);
+
+        _prevLogoX = newX;
+        _prevLogoY = newY;
+        _prevLogoW = newW;
+        _prevLogoH = newH;
+        _hasPrevLogo = true;
     }
 
-    private void ApplyCurrentColor()
+    private void RenderLogoToDc(IntPtr hdc, float ox, float oy)
     {
-        var brush = DvdPaletteBrushes[_physics.ColorIndex % DvdPaletteBrushes.Length];
-        _dvdTitleText.Foreground = brush;
-        _discPath.Fill = brush;
-        _videoLabelText.Foreground = brush;
-        _cornerBadge.BorderBrush = brush;
-        _cornerBadgeText.Foreground = brush;
+        GdiPlusNative.EnsureStarted();
+        GdiPlusNative.GdipCreateFromHDC(hdc, out IntPtr graphics);
+        if (graphics == IntPtr.Zero) return;
+        GdiPlusNative.GdipSetSmoothingMode(graphics, 4);
+        GdiPlusNative.GdipSetTextRenderingHint(graphics, 3);
+        using var g = new GdiPlusContext(graphics);
+
+        UiColor color = DvdPalette[_physics.ColorIndex % DvdPalette.Length];
+
+        // Bold italic "DVD" headline
+        g.DrawText("DVD", ox, oy - 2f, (float)BaseLogoWidth, 54f, 38f, color, bold: true, hAlign: 1, italic: true);
+
+        // Disc silhouette (outer colored ellipse + inner black spindle hole)
+        float discX = ox + 3f;
+        float discY = oy + 50f;
+        float discW = (float)BaseLogoWidth - 6f;
+        float discH = 22f;
+        g.FillEllipse(discX, discY, discW, discH, color);
+        float holeW = 48f;
+        float holeH = 7.2f;
+        g.FillEllipse(discX + (discW - holeW) * 0.5f, discY + (discH - holeH) * 0.5f, holeW, holeH, UiColor.FromRgb(0, 0, 0));
+
+        // Sub-caption
+        g.DrawText("V I D E O", ox, oy + 72f, (float)BaseLogoWidth, 16f, 9f, color, bold: true, hAlign: 1);
     }
 
-    private void UpdateVisualPositions()
+    private void DrawCornerBadge(IntPtr targetDc, double opacity)
     {
-        Canvas.SetLeft(_logoContainer, _physics.X);
-        Canvas.SetTop(_logoContainer, _physics.Y);
-    }
+        const int bw = 116;
+        const int bh = 28;
+        int bx = Math.Max(16, (int)_physics.Width - 134);
+        int by = 18;
 
-    private void OnWakeInput(object sender, RoutedEventArgs e)
-    {
-        if (_clock.ElapsedMilliseconds < GracePeriodMs) return;
-        e.Handled = true;
-        _requestWake();
-    }
+        EnsureScratchBuffer(targetDc, bw, bh);
+        var fullScratch = new NativeRect { Left = 0, Top = 0, Right = bw, Bottom = bh };
+        FillRect(_scratchDc, ref fullScratch, _blackBrush);
 
-    private void OnPreviewMouseMove(object sender, MouseEventArgs e)
-    {
-        if (_clock.ElapsedMilliseconds < GracePeriodMs) return;
-
-        Point pos = e.GetPosition(this);
-        if (_mouseWakeOrigin == null)
+        if (opacity > 0.01)
         {
-            _mouseWakeOrigin = pos;
-            return;
+            byte a = (byte)Math.Clamp((int)Math.Round(opacity * 255), 0, 255);
+            UiColor accent = DvdPalette[_physics.ColorIndex % DvdPalette.Length].WithAlpha(a);
+            UiColor bg = UiColor.FromArgb((byte)Math.Clamp((int)Math.Round(opacity * 200), 0, 255), 20, 20, 24);
+            GdiPlusNative.EnsureStarted();
+            GdiPlusNative.GdipCreateFromHDC(_scratchDc, out IntPtr graphics);
+            if (graphics != IntPtr.Zero)
+            {
+                GdiPlusNative.GdipSetSmoothingMode(graphics, 4);
+                GdiPlusNative.GdipSetTextRenderingHint(graphics, 3);
+                using var g = new GdiPlusContext(graphics);
+                g.FillRoundRect(1f, 1f, bw - 2f, bh - 2f, 5f, bg);
+                g.DrawRoundRect(1f, 1f, bw - 2f, bh - 2f, 5f, accent, 1.2f);
+                g.DrawText("CORNER HIT!", 0f, 1f, bw, bh - 2f, 9.5f, accent, bold: true, hAlign: 1);
+            }
         }
 
-        double dx = pos.X - _mouseWakeOrigin.Value.X;
-        double dy = pos.Y - _mouseWakeOrigin.Value.Y;
-        if ((dx * dx) + (dy * dy) >= 144.0) // > 12px deliberate move
+        BitBlt(targetDc, bx, by, bw, bh, _scratchDc, 0, 0, Srccopy);
+    }
+
+    private IntPtr InstanceWndProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
+    {
+        switch (msg)
         {
-            e.Handled = true;
-            _requestWake();
+            case WmEraseBkgnd:
+                return new IntPtr(1);
+
+            case WmPaint:
+            {
+                IntPtr hdc = BeginPaint(hwnd, out PaintStruct ps);
+                try
+                {
+                    FillRect(hdc, ref ps.rcPaint, _blackBrush);
+                    RenderLogoToDc(hdc, (float)_physics.X, (float)_physics.Y);
+                    _prevLogoX = Math.Max(0, (int)Math.Floor(_physics.X) - 2);
+                    _prevLogoY = Math.Max(0, (int)Math.Floor(_physics.Y) - 2);
+                    _prevLogoW = (int)Math.Ceiling(_physics.LogoWidth) + 4;
+                    _prevLogoH = (int)Math.Ceiling(_physics.LogoHeight) + 4;
+                    _hasPrevLogo = true;
+                }
+                finally
+                {
+                    EndPaint(hwnd, ref ps);
+                }
+                return IntPtr.Zero;
+            }
+
+            case WmSetCursor:
+                SetCursor(IntPtr.Zero);
+                return new IntPtr(1);
+
+            case WmKeyDown:
+            case WmSysKeyDown:
+            case WmLButtonDown:
+            case WmRButtonDown:
+            case WmMButtonDown:
+                if (_clock.ElapsedMilliseconds >= GracePeriodMs)
+                {
+                    _requestWake();
+                }
+                return IntPtr.Zero;
+
+            case WmMouseMove:
+                if (_clock.ElapsedMilliseconds >= GracePeriodMs)
+                {
+                    int mx = unchecked((short)((long)lParam & 0xFFFF));
+                    int my = unchecked((short)(((long)lParam >> 16) & 0xFFFF));
+                    if (_mouseOriginX == int.MinValue)
+                    {
+                        _mouseOriginX = mx;
+                        _mouseOriginY = my;
+                    }
+                    else
+                    {
+                        long dx = mx - _mouseOriginX;
+                        long dy = my - _mouseOriginY;
+                        if (dx * dx + dy * dy >= 144)
+                        {
+                            _requestWake();
+                        }
+                    }
+                }
+                return IntPtr.Zero;
+
+            case WmDestroy:
+                _timer.Stop();
+                InstanceMap.Unregister(hwnd);
+                if (!_closedSilently)
+                {
+                    _requestWake();
+                }
+                return IntPtr.Zero;
         }
+        return DefWindowProcW(hwnd, msg, wParam, lParam);
+    }
+
+    private void EnsureScratchBuffer(IntPtr targetDc, int w, int h)
+    {
+        if (w <= _scratchW && h <= _scratchH && _scratchDc != IntPtr.Zero) return;
+        ReleaseScratchBuffer();
+        _scratchW = Math.Max(220, w);
+        _scratchH = Math.Max(130, h);
+        _scratchDc = CreateCompatibleDC(targetDc);
+        _scratchBmp = CreateCompatibleBitmap(targetDc, _scratchW, _scratchH);
+        _scratchOldBmp = SelectObject(_scratchDc, _scratchBmp);
+    }
+
+    private void ReleaseScratchBuffer()
+    {
+        if (_scratchDc != IntPtr.Zero && _scratchOldBmp != IntPtr.Zero)
+        {
+            SelectObject(_scratchDc, _scratchOldBmp);
+            _scratchOldBmp = IntPtr.Zero;
+        }
+        if (_scratchBmp != IntPtr.Zero)
+        {
+            DeleteObject(_scratchBmp);
+            _scratchBmp = IntPtr.Zero;
+        }
+        if (_scratchDc != IntPtr.Zero)
+        {
+            DeleteDC(_scratchDc);
+            _scratchDc = IntPtr.Zero;
+        }
+        _scratchW = 0;
+        _scratchH = 0;
+    }
+
+    private static IntPtr StaticWndProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
+    {
+        if (InstanceMap.TryGet(hwnd, out DvdScreensaverWindow? inst) && inst != null)
+        {
+            return inst._wndProc(hwnd, msg, wParam, lParam);
+        }
+        return DefWindowProcW(hwnd, msg, wParam, lParam);
+    }
+
+    private static readonly Win32AppLoop.WndProcDelegate StaticProcRef = StaticWndProc;
+
+    private static void EnsureClassRegistered()
+    {
+        if (_className != null) return;
+        _className = "AuxHop_DvdSleep_" + Environment.ProcessId;
+        _blackBrush = CreateSolidBrush(0);
+        var wc = new Win32AppLoop.WndClassEx
+        {
+            cbSize = (uint)Marshal.SizeOf<Win32AppLoop.WndClassEx>(),
+            lpfnWndProc = Marshal.GetFunctionPointerForDelegate(StaticProcRef),
+            hInstance = Win32AppLoop.GetModuleHandleW(null),
+            hbrBackground = _blackBrush,
+            lpszClassName = _className
+        };
+        Win32AppLoop.RegisterClassExW(ref wc);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeRect { public int Left, Top, Right, Bottom; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PaintStruct
+    {
+        public IntPtr hdc;
+        public int fErase;
+        public NativeRect rcPaint;
+        public int fRestore;
+        public int fIncUpdate;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 32)]
+        public byte[] rgbReserved;
     }
 
     [DllImport("user32.dll")]
-    private static extern bool SetWindowPos(
-        IntPtr hWnd,
-        IntPtr hWndInsertAfter,
-        int x,
-        int y,
-        int cx,
-        int cy,
-        uint uFlags);
+    private static extern IntPtr DefWindowProcW(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SetFocus(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SetCursor(IntPtr hCursor);
+
+    [DllImport("user32.dll")]
+    private static extern bool InvalidateRect(IntPtr hWnd, IntPtr lpRect, bool bErase);
+
+    [DllImport("user32.dll")]
+    private static extern bool DestroyWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetDC(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr BeginPaint(IntPtr hWnd, out PaintStruct lpPaint);
+
+    [DllImport("user32.dll")]
+    private static extern bool EndPaint(IntPtr hWnd, ref PaintStruct lpPaint);
+
+    [DllImport("user32.dll")]
+    private static extern int FillRect(IntPtr hDC, ref NativeRect lprc, IntPtr hbr);
+
+    [DllImport("gdi32.dll")]
+    private static extern IntPtr CreateSolidBrush(uint color);
+
+    [DllImport("gdi32.dll")]
+    private static extern IntPtr CreateCompatibleDC(IntPtr hdc);
+
+    [DllImport("gdi32.dll")]
+    private static extern IntPtr CreateCompatibleBitmap(IntPtr hdc, int cx, int cy);
+
+    [DllImport("gdi32.dll")]
+    private static extern IntPtr SelectObject(IntPtr hdc, IntPtr h);
+
+    [DllImport("gdi32.dll")]
+    private static extern bool BitBlt(IntPtr hdc, int x, int y, int cx, int cy, IntPtr hdcSrc, int x1, int y1, int rop);
+
+    [DllImport("gdi32.dll")]
+    private static extern bool DeleteObject(IntPtr ho);
+
+    [DllImport("gdi32.dll")]
+    private static extern bool DeleteDC(IntPtr hdc);
 }

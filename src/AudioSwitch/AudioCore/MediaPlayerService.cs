@@ -1,5 +1,5 @@
 using System.IO;
-using System.Windows.Media.Imaging;
+using AudioSwitch.NativeUi;
 
 namespace AudioSwitch.AudioCore;
 
@@ -9,7 +9,7 @@ internal sealed record MediaSessionSnapshot(
     string Artist,
     string SourceApp,
     bool IsPlaying,
-    BitmapImage? Thumbnail,
+    GdiPlusThumbnail? Thumbnail,
     TimeSpan Position,
     TimeSpan Duration,
     DateTimeOffset LastUpdatedTime,
@@ -80,7 +80,7 @@ internal sealed class MediaPlayerService : IDisposable
     private string _lastThumbKey = string.Empty;
     private int _lastThumbLength;
     private uint _lastThumbHash;
-    private BitmapImage? _lastThumbImage;
+    private GdiPlusThumbnail? _lastThumbImage;
 
     /// <summary>Optional delegate telling us whether a dedicated YouTube Music window/app is open.</summary>
     public Func<bool>? IsYouTubeMusicRunningCheck { get; set; }
@@ -747,13 +747,14 @@ internal sealed class MediaPlayerService : IDisposable
                 _lastThumbKey = string.Empty;
                 _lastThumbLength = 0;
                 _lastThumbHash = 0;
+                _lastThumbImage?.Dispose();
                 _lastThumbImage = null;
                 Current = new MediaSessionSnapshot(false, string.Empty, string.Empty, source, isPlaying, null, TimeSpan.Zero, TimeSpan.Zero, DateTimeOffset.MinValue, 1.0);
                 MediaUpdated?.Invoke(Current);
                 return;
             }
 
-            BitmapImage? thumb = null;
+            GdiPlusThumbnail? thumb = null;
             if (props?.ThumbnailBytes is { Length: > 0 } thumbBytes)
             {
                 string thumbKey = $"{source}|{title}|{artist}";
@@ -769,19 +770,16 @@ internal sealed class MediaPlayerService : IDisposable
                 {
                     try
                     {
-                        using var ms = new MemoryStream(thumbBytes, writable: false);
-                        var bmp = new BitmapImage();
-                        bmp.BeginInit();
-                        bmp.CacheOption = BitmapCacheOption.OnLoad;
-                        bmp.DecodePixelWidth = 64;
-                        bmp.StreamSource = ms;
-                        bmp.EndInit();
-                        bmp.Freeze();
-                        thumb = bmp;
-                        _lastThumbKey = thumbKey;
-                        _lastThumbLength = thumbBytes.Length;
-                        _lastThumbHash = thumbHash;
-                        _lastThumbImage = bmp;
+                        var bmp = GdiPlusNative.DecodeThumbnail(thumbBytes, maxWidth: 64);
+                        if (bmp != null)
+                        {
+                            _lastThumbImage?.Dispose();
+                            thumb = bmp;
+                            _lastThumbKey = thumbKey;
+                            _lastThumbLength = thumbBytes.Length;
+                            _lastThumbHash = thumbHash;
+                            _lastThumbImage = bmp;
+                        }
                     }
                     catch
                     {
@@ -794,6 +792,7 @@ internal sealed class MediaPlayerService : IDisposable
                 _lastThumbKey = string.Empty;
                 _lastThumbLength = 0;
                 _lastThumbHash = 0;
+                _lastThumbImage?.Dispose();
                 _lastThumbImage = null;
             }
 

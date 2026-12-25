@@ -1,12 +1,10 @@
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
-using System.Windows;
-using System.Windows.Automation;
-using System.Windows.Media;
-using System.Windows.Threading;
+using AudioSwitch.NativeUi;
 using Microsoft.Win32;
 
 namespace AudioSwitch.AudioCore;
@@ -212,7 +210,7 @@ internal sealed class MusicAppControllerService : IDisposable
         public bool UserRequestedVisible { get; set; }
     }
 
-    private readonly Dispatcher _dispatcher;
+    private readonly Win32AppLoop.UiDispatcher _dispatcher;
     private readonly Func<Task> _onTogglePlayPause;
     private readonly Func<Task> _onNextTrack;
     private readonly Func<Task> _onPreviousTrack;
@@ -223,7 +221,7 @@ internal sealed class MusicAppControllerService : IDisposable
     private bool _disposed;
 
     public MusicAppControllerService(
-        Dispatcher dispatcher,
+        Win32AppLoop.UiDispatcher dispatcher,
         Func<Task> onTogglePlayPause,
         Func<Task> onNextTrack,
         Func<Task> onPreviousTrack)
@@ -926,37 +924,146 @@ internal sealed class MusicAppControllerService : IDisposable
         return false;
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private static void TryInvokePlayButtonViaAutomation(IReadOnlyCollection<IntPtr> windows)
     {
-        foreach (var hwnd in windows)
+        var clsidUia = new Guid("FF48DBA4-60EF-4201-AA87-54103EEF594E");
+        var iidUia = new Guid("30cbe57d-d9d0-452a-ab13-7ac5ac4825ee");
+        if (CoCreateInstance(ref clsidUia, IntPtr.Zero, 1, ref iidUia, out IntPtr uia) != 0 || uia == IntPtr.Zero)
         {
-            if (!IsWindow(hwnd)) continue;
-            try
-            {
-                var root = AutomationElement.FromHandle(hwnd);
-                if (root == null) continue;
+            return;
+        }
 
-                var btnCond = new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button);
-                var buttons = root.FindAll(TreeScope.Descendants, btnCond);
-                foreach (AutomationElement btn in buttons)
+        IntPtr cond = IntPtr.Zero;
+        try
+        {
+            var elemFromHandle = GetComSlot<ElementFromHandleDelegate>(uia, 6);
+            var createPropCond = GetComSlot<CreatePropertyConditionDelegate>(uia, 23);
+            var vtButton = new NativeVariantI4 { vt = 3, intVal = 50000 }; // UIA_ButtonControlTypeId
+            if (createPropCond(uia, 30003 /* UIA_ControlTypePropertyId */, ref vtButton, out cond) != 0 || cond == IntPtr.Zero)
+            {
+                return;
+            }
+
+            foreach (var hwnd in windows)
+            {
+                if (!IsWindow(hwnd)) continue;
+                IntPtr root = IntPtr.Zero;
+                IntPtr arr = IntPtr.Zero;
+                try
                 {
-                    string name = btn.Current.Name ?? string.Empty;
-                    if (name.Equals("Play", StringComparison.OrdinalIgnoreCase)
-                        || name.Equals("Resume", StringComparison.OrdinalIgnoreCase)
-                        || name.Equals("Play all", StringComparison.OrdinalIgnoreCase)
-                        || name.StartsWith("Play ", StringComparison.OrdinalIgnoreCase))
+                    if (elemFromHandle(uia, hwnd, out root) != 0 || root == IntPtr.Zero) continue;
+                    var findAll = GetComSlot<FindAllDelegate>(root, 6);
+                    if (findAll(root, 4 /* TreeScope_Descendants */, cond, out arr) != 0 || arr == IntPtr.Zero) continue;
+
+                    var getLength = GetComSlot<ArrayLengthDelegate>(arr, 3);
+                    var getElement = GetComSlot<ArrayGetElementDelegate>(arr, 4);
+                    if (getLength(arr, out int count) != 0 || count <= 0) continue;
+
+                    for (int i = 0; i < count; i++)
                     {
-                        if (btn.TryGetCurrentPattern(InvokePattern.Pattern, out object? pat) && pat is InvokePattern invoke)
+                        IntPtr btn = IntPtr.Zero;
+                        IntPtr bstr = IntPtr.Zero;
+                        IntPtr patUnk = IntPtr.Zero;
+                        IntPtr invPat = IntPtr.Zero;
+                        try
                         {
-                            invoke.Invoke();
-                            return;
+                            if (getElement(arr, i, out btn) != 0 || btn == IntPtr.Zero) continue;
+                            var getName = GetComSlot<ElementNameDelegate>(btn, 23);
+                            if (getName(btn, out bstr) != 0 || bstr == IntPtr.Zero) continue;
+
+                            string name = Marshal.PtrToStringBSTR(bstr);
+                            if (name.Equals("Play", StringComparison.OrdinalIgnoreCase)
+                                || name.Equals("Resume", StringComparison.OrdinalIgnoreCase)
+                                || name.Equals("Play all", StringComparison.OrdinalIgnoreCase)
+                                || name.StartsWith("Play ", StringComparison.OrdinalIgnoreCase))
+                            {
+                                var getPattern = GetComSlot<GetCurrentPatternDelegate>(btn, 16);
+                                if (getPattern(btn, 10000 /* UIA_InvokePatternId */, out patUnk) == 0 && patUnk != IntPtr.Zero)
+                                {
+                                    var iidInvoke = new Guid("fb377fbe-8ea6-46d5-9c73-6499642d3059");
+                                    if (Marshal.QueryInterface(patUnk, in iidInvoke, out invPat) == 0 && invPat != IntPtr.Zero)
+                                    {
+                                        var invokeFn = GetComSlot<InvokeDelegate>(invPat, 3);
+                                        invokeFn(invPat);
+                                        return;
+                                    }
+                                }
+                            }
+                        }
+                        catch { }
+                        finally
+                        {
+                            if (invPat != IntPtr.Zero) Marshal.Release(invPat);
+                            if (patUnk != IntPtr.Zero) Marshal.Release(patUnk);
+                            if (bstr != IntPtr.Zero) Marshal.FreeBSTR(bstr);
+                            if (btn != IntPtr.Zero) Marshal.Release(btn);
                         }
                     }
                 }
+                catch { }
+                finally
+                {
+                    if (arr != IntPtr.Zero) Marshal.Release(arr);
+                    if (root != IntPtr.Zero) Marshal.Release(root);
+                }
             }
-            catch { }
+        }
+        catch { }
+        finally
+        {
+            if (cond != IntPtr.Zero) Marshal.Release(cond);
+            Marshal.Release(uia);
         }
     }
+
+    private static T GetComSlot<T>(IntPtr comPtr, int slot) where T : Delegate
+    {
+        IntPtr vtable = Marshal.ReadIntPtr(comPtr);
+        IntPtr fnPtr = Marshal.ReadIntPtr(vtable, slot * IntPtr.Size);
+        return Marshal.GetDelegateForFunctionPointer<T>(fnPtr);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeVariantI4
+    {
+        public ushort vt;
+        public ushort r1, r2, r3;
+        public int intVal;
+        public int pad;
+    }
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int ElementFromHandleDelegate(IntPtr self, IntPtr hwnd, out IntPtr element);
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int CreatePropertyConditionDelegate(IntPtr self, int propertyId, ref NativeVariantI4 val, out IntPtr condition);
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int FindAllDelegate(IntPtr self, int scope, IntPtr condition, out IntPtr array);
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int ArrayLengthDelegate(IntPtr self, out int length);
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int ArrayGetElementDelegate(IntPtr self, int index, out IntPtr element);
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int ElementNameDelegate(IntPtr self, out IntPtr bstr);
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int GetCurrentPatternDelegate(IntPtr self, int patternId, out IntPtr pattern);
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int InvokeDelegate(IntPtr self);
+
+    [DllImport("ole32.dll")]
+    private static extern int CoCreateInstance(
+        ref Guid rclsid,
+        IntPtr pUnkOuter,
+        uint dwClsContext,
+        ref Guid riid,
+        out IntPtr ppv);
 
     public static string? ReadLatestYtMusicHistoryUrl()
     {
@@ -1290,7 +1397,7 @@ internal sealed class MusicAppControllerService : IDisposable
         slot.TrayIcon = new NativeTrayIcon(
             hIcon,
             ownsIcon: true,
-            tooltip: $"{slot.DisplayName} (Hidden Tray \u2014 Click to Show/Hide)",
+            tooltip: $"{slot.DisplayName} (Hidden Tray - Click to Show/Hide)",
             menuEntries: entries,
             onLeftClick: () => _dispatcher.BeginInvoke(() => ToggleWindowVisibility(slot.Kind)))
         {
@@ -1316,64 +1423,24 @@ internal sealed class MusicAppControllerService : IDisposable
 
     private static IntPtr CreateTrayIcon(MusicAppKind kind)
     {
-        var visual = new DrawingVisual();
-        using (var dc = visual.RenderOpen())
+        return GdiPlusNative.CreateIconFromDrawer(32, 32, g =>
         {
             if (kind == MusicAppKind.Spotify)
             {
-                var bgBrush = new SolidColorBrush(Color.FromRgb(29, 185, 84));
-                bgBrush.Freeze();
-                dc.DrawEllipse(bgBrush, null, new Point(16, 16), 15, 15);
-
-                var strokeBrush = new SolidColorBrush(Color.FromRgb(11, 15, 25));
-                strokeBrush.Freeze();
-                var pen = new Pen(strokeBrush, 2.7)
-                {
-                    StartLineCap = PenLineCap.Round,
-                    EndLineCap = PenLineCap.Round
-                };
-                pen.Freeze();
-
-                DrawArc(dc, pen, new Point(7.5, 12.2), new Point(24.5, 12.6), new Size(16, 7));
-                DrawArc(dc, pen, new Point(9.2, 16.8), new Point(22.8, 17.2), new Size(13, 6));
-                DrawArc(dc, pen, new Point(11.0, 21.3), new Point(21.0, 21.6), new Size(10, 5));
+                g.FillEllipse(1f, 1f, 30f, 30f, UiColor.FromRgb(29, 185, 84));
+                var ink = UiColor.FromRgb(11, 15, 25);
+                g.DrawArc(7f, 10.2f, 18f, 9f, 200f, 140f, ink, 2.7f);
+                g.DrawArc(8.8f, 14.8f, 14.4f, 8f, 200f, 140f, ink, 2.5f);
+                g.DrawArc(10.6f, 19.2f, 10.8f, 7f, 200f, 140f, ink, 2.3f);
             }
             else
             {
-                var bgBrush = new SolidColorBrush(Color.FromRgb(239, 68, 68));
-                bgBrush.Freeze();
-                dc.DrawEllipse(bgBrush, null, new Point(16, 16), 15, 15);
-
-                var whiteBrush = Brushes.White;
-                var ringPen = new Pen(whiteBrush, 2.0);
-                ringPen.Freeze();
-                dc.DrawEllipse(null, ringPen, new Point(16, 16), 11, 11);
-
-                var tri = new StreamGeometry();
-                using (var ctx = tri.Open())
-                {
-                    ctx.BeginFigure(new Point(13.5, 10.5), true, true);
-                    ctx.LineTo(new Point(22.0, 16.0), true, false);
-                    ctx.LineTo(new Point(13.5, 21.5), true, false);
-                }
-                tri.Freeze();
-                dc.DrawGeometry(whiteBrush, null, tri);
+                g.FillEllipse(1f, 1f, 30f, 30f, UiColor.FromRgb(239, 68, 68));
+                var white = UiColor.FromRgb(255, 255, 255);
+                g.DrawEllipse(5f, 5f, 22f, 22f, white, 2.0f);
+                g.DrawGlyph(VectorGlyph.Play, 8f, 7.5f, 17f, white);
             }
-        }
-
-        return NativeTrayIcon.CreateIconFromVisual(visual, 32, 32);
-    }
-
-    private static void DrawArc(DrawingContext dc, Pen pen, Point start, Point end, Size radius)
-    {
-        var g = new StreamGeometry();
-        using (var ctx = g.Open())
-        {
-            ctx.BeginFigure(start, false, false);
-            ctx.ArcTo(end, radius, 0, false, SweepDirection.Clockwise, true, false);
-        }
-        g.Freeze();
-        dc.DrawGeometry(null, pen, g);
+        });
     }
 
     public void Dispose()
