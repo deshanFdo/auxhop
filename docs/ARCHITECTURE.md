@@ -10,8 +10,8 @@ AuxHop solves desktop audio switching without kernel drivers or virtual audio ca
 +-------------------------------------------------------------------+
 | Top-Edge Dynamic Island Shell (IslandWindow / LayeredDibSurface)  |
 |  - ThinLine  -> 156x14 px target; audio-reactive center->sides    |
-|  - Pill      -> 282x40 px swipeable route / active track / power  |
-|  - Expanded  -> 348 px 3-page deck (Audio | Media | Power)        |
+|  - Pill      -> 312x44 px slideable route / active track / power  |
+|  - Expanded  -> 384 px 3-page deck (Audio | Media | Power)        |
 +-----------+---------------------------+---------------------------+
             |                           |
             v                           v

@@ -29,7 +29,6 @@ internal sealed class UiHitRegion
     public Action? OnClick { get; init; }
     public Action<double>? OnSliderRatio { get; init; }
     public Action<double>? OnSliderCommit { get; init; }
-    public string? Tooltip { get; init; }
 }
 
 internal sealed class UiHitTracker
@@ -43,7 +42,7 @@ internal sealed class UiHitTracker
 
     public void Add(UiHitRegion region) => _regions.Add(region);
 
-    public void AddButton(string id, UiRect rect, Action onClick, string? tooltip = null)
+    public void AddButton(string id, UiRect rect, Action onClick)
     {
         _regions.Add(new UiHitRegion
         {
@@ -51,8 +50,7 @@ internal sealed class UiHitTracker
             Rect = rect,
             Kind = HitTargetKind.Button,
             HandCursor = true,
-            OnClick = onClick,
-            Tooltip = tooltip
+            OnClick = onClick
         });
     }
 
@@ -116,9 +114,9 @@ internal static class UiWidgets
         Action onToggle,
         bool enabled = true)
     {
-        const float w = 36f;
-        const float h = 18f;
-        UiColor trackBg = isOn ? p.AccentColor : p.ElevatedColor;
+        const float w = 38f;
+        const float h = 20f;
+        UiColor trackBg = isOn ? p.AccentColor : (hovered && enabled ? p.ControlHoverColor : p.ElevatedColor);
         UiColor trackBorder = isOn ? p.AccentBorderColor : p.ControlBorderColor;
         if (!enabled)
         {
@@ -126,13 +124,13 @@ internal static class UiWidgets
             trackBorder = trackBorder.WithAlpha(110);
         }
 
-        g.FillRoundRect(x, y, w, h, 4f, trackBg);
-        g.DrawRoundRect(x, y, w, h, 4f, trackBorder, 1f);
+        g.FillRoundRect(x, y, w, h, 5f, trackBg);
+        g.DrawRoundRect(x, y, w, h, 5f, trackBorder, 1f);
 
-        float thumbX = isOn ? x + 21f : x + 3f;
-        UiColor thumbColor = isOn ? p.AccentOnTextColor : p.TextMutedColor;
-        if (hovered && enabled) thumbColor = thumbColor.WithAlpha(230);
-        g.FillRoundRect(thumbX, y + 3f, 12f, 12f, 2.5f, thumbColor);
+        float thumbX = isOn ? x + 22f : x + 3.5f;
+        UiColor thumbColor = isOn ? p.AccentOnTextColor : p.TextSecondaryColor;
+        if (hovered && enabled) thumbColor = thumbColor.WithAlpha(245);
+        g.FillRoundRect(thumbX, y + 3.5f, 12.5f, 13f, 3f, thumbColor);
 
         if (enabled)
         {
@@ -161,17 +159,21 @@ internal static class UiWidgets
         double ratio = Math.Clamp((value - min) / span, 0.0, 1.0);
         float fillW = (float)(w * ratio);
 
-        g.FillRoundRect(x, cy - 1.5f, w, 3f, 1.5f, p.TrackBgColor);
+        g.FillRoundRect(x, cy - 2f, w, 4f, 2f, p.TrackBgColor);
         if (fillW > 0.5f)
         {
-            g.FillRoundRect(x, cy - 1.5f, fillW, 3f, 1.5f, p.AccentColor);
+            g.FillRoundRect(x, cy - 2f, fillW, 4f, 2f, p.AccentColor);
         }
 
-        float thumbW = isActiveThumb ? 9f : 7f;
-        float thumbH = isActiveThumb ? 15f : 13f;
+        float thumbW = isActiveThumb ? 10f : 8f;
+        float thumbH = isActiveThumb ? 16f : 14f;
         float thumbX = Math.Clamp(x + fillW - thumbW * 0.5f, x, x + w - thumbW);
-        g.FillRoundRect(thumbX, cy - thumbH * 0.5f, thumbW, thumbH, 2.5f, p.TextPrimaryColor);
-        g.DrawRoundRect(thumbX, cy - thumbH * 0.5f, thumbW, thumbH, 2.5f, p.AccentColor, 1.2f);
+        if (isActiveThumb)
+        {
+            g.FillRoundRect(thumbX - 2f, cy - thumbH * 0.5f - 2f, thumbW + 4f, thumbH + 4f, 4f, p.AccentColor.WithAlpha(65));
+        }
+        g.FillRoundRect(thumbX, cy - thumbH * 0.5f, thumbW, thumbH, 3f, p.TextPrimaryColor);
+        g.DrawRoundRect(thumbX, cy - thumbH * 0.5f, thumbW, thumbH, 3f, p.AccentColor, 1.2f);
 
         hits.AddSlider(
             id,
@@ -192,21 +194,21 @@ internal static class UiWidgets
         bool hovered,
         ThemePalette p,
         Action onClick,
-        float fontSize = 10.2f)
+        float fontSize = 10.6f)
     {
-        const float boxSize = 14f;
+        const float boxSize = 15f;
         float boxY = y + 2f;
         UiColor bg = isChecked ? p.AccentColor : (hovered ? p.ControlHoverColor : p.ElevatedColor);
-        UiColor border = isChecked ? p.AccentBorderColor : p.ControlBorderColor;
-        g.FillRoundRect(x, boxY, boxSize, boxSize, 3f, bg);
-        g.DrawRoundRect(x, boxY, boxSize, boxSize, 3f, border, 1f);
+        UiColor border = isChecked ? p.AccentBorderColor : (hovered ? p.AccentColor : p.ControlBorderColor);
+        g.FillRoundRect(x, boxY, boxSize, boxSize, 3.5f, bg);
+        g.DrawRoundRect(x, boxY, boxSize, boxSize, 3.5f, border, 1f);
         if (isChecked)
         {
-            g.DrawGlyph(VectorGlyph.Check, x + 1f, boxY + 1f, boxSize - 2f, p.AccentOnTextColor);
+            g.DrawGlyph(VectorGlyph.Check, x + 1.5f, boxY + 1.5f, boxSize - 3f, p.AccentOnTextColor);
         }
 
-        g.DrawText(label, x + boxSize + 7f, y, maxW - (boxSize + 7f), 18f, fontSize, p.TextSecondaryColor);
-        hits.AddButton(id, new UiRect(x, y, maxW, 19f), onClick);
+        g.DrawText(label, x + boxSize + 8f, y, maxW - (boxSize + 8f), 19f, fontSize, hovered ? p.TextPrimaryColor : p.TextSecondaryColor);
+        hits.AddButton(id, new UiRect(x, y, maxW, 20f), onClick);
     }
 
     public static void DrawKeycapButton(
@@ -222,17 +224,16 @@ internal static class UiWidgets
         ThemePalette p,
         Action onClick,
         bool accentTint = false,
-        float fontSize = 10f,
+        float fontSize = 10.5f,
         VectorGlyph glyph = VectorGlyph.None,
-        bool enabled = true,
-        string? tooltip = null)
+        bool enabled = true)
     {
         UiColor bg = accentTint
-            ? p.AccentBadgeBgColor
+            ? (hovered && enabled ? p.AccentBadgeBgColor : p.AccentBadgeBgColor)
             : (hovered && enabled ? p.ControlHoverColor : p.WellColor);
         UiColor border = accentTint
             ? p.AccentColor
-            : p.ControlBorderColor;
+            : (hovered && enabled ? p.SegmentActiveBorderColor : p.ControlBorderColor);
         UiColor fg = accentTint ? p.AccentColor : p.TextPrimaryColor;
         if (!enabled)
         {
@@ -240,27 +241,31 @@ internal static class UiWidgets
             fg = p.TextMutedColor;
         }
 
-        g.FillRoundRect(x, y, w, h, 4.5f, bg);
-        g.DrawRoundRect(x, y, w, h, 4.5f, border, 1f);
+        g.FillRoundRect(x, y, w, h, 5f, bg);
+        g.DrawRoundRect(x, y, w, h, 5f, border, 1f);
 
         if (glyph != VectorGlyph.None && !string.IsNullOrEmpty(text))
         {
-            g.DrawGlyph(glyph, x + 6f, y + (h - 10f) * 0.5f, 10f, accentTint ? p.AccentColor : p.TextSecondaryColor);
-            g.DrawText(text, x + 18f, y, w - 22f, h, fontSize, fg, bold: true, hAlign: 1);
+            float gs = Math.Clamp(h * 0.46f, 9f, 12f);
+            float txtW = g.MeasureText(text, fontSize, w - gs - 14f, bold: true).Width;
+            float blockW = gs + 5f + txtW;
+            float startX = x + Math.Max(6f, (w - blockW) * 0.5f);
+            g.DrawGlyph(glyph, startX, y + (h - gs) * 0.5f, gs, accentTint ? p.AccentColor : p.TextSecondaryColor);
+            g.DrawText(text, startX + gs + 5f, y, txtW + 4f, h, fontSize, fg, bold: true);
         }
         else if (glyph != VectorGlyph.None)
         {
-            float gs = Math.Min(12f, h - 6f);
+            float gs = Math.Clamp(h * 0.52f, 10f, 14f);
             g.DrawGlyph(glyph, x + (w - gs) * 0.5f, y + (h - gs) * 0.5f, gs, fg);
         }
         else
         {
-            g.DrawText(text, x + 4f, y, w - 8f, h, fontSize, fg, bold: true, hAlign: 1);
+            g.DrawText(text, x + 2f, y, w - 4f, h, fontSize, fg, bold: true, hAlign: 1);
         }
 
         if (enabled)
         {
-            hits.AddButton(id, new UiRect(x, y, w, h), onClick, tooltip);
+            hits.AddButton(id, new UiRect(x, y, w, h), onClick);
         }
     }
 
@@ -275,20 +280,21 @@ internal static class UiWidgets
         bool active,
         bool hovered,
         ThemePalette p,
-        Action onClick,
-        string? tooltip = null)
+        Action onClick)
     {
         UiColor bg = active
             ? p.AccentBadgeBgColor
             : (hovered ? p.ControlHoverColor : p.WellColor);
-        UiColor border = active ? p.AccentColor : p.ControlBorderColor;
-        UiColor fg = active ? p.AccentColor : p.TextSecondaryColor;
+        UiColor border = active
+            ? p.AccentColor
+            : (hovered ? p.SegmentActiveBorderColor : p.ControlBorderColor);
+        UiColor fg = active ? p.AccentColor : (hovered ? p.TextPrimaryColor : p.TextSecondaryColor);
 
-        g.FillRoundRect(x, y, size, size, 4.5f, bg);
-        g.DrawRoundRect(x, y, size, size, 4.5f, border, 1f);
-        float gs = 11f;
+        g.FillRoundRect(x, y, size, size, 5f, bg);
+        g.DrawRoundRect(x, y, size, size, 5f, border, 1f);
+        float gs = Math.Clamp(size * 0.50f, 10f, 16f);
         g.DrawGlyph(glyph, x + (size - gs) * 0.5f, y + (size - gs) * 0.5f, gs, fg);
-        hits.AddButton(id, new UiRect(x, y, size, size), onClick, tooltip);
+        hits.AddButton(id, new UiRect(x, y, size, size), onClick);
     }
 
     public static void DrawDropdownChip(
@@ -304,20 +310,21 @@ internal static class UiWidgets
         ThemePalette p,
         Action onOpen)
     {
-        g.FillRoundRect(x, y, w, h, 4.5f, hovered ? p.ControlHoverColor : p.WellColor);
-        g.DrawRoundRect(x, y, w, h, 4.5f, p.ControlBorderColor, 1f);
-        g.DrawText(label, x + 7f, y, w - 22f, h, 10f, p.TextPrimaryColor);
-        g.DrawText("▾", x + w - 16f, y, 12f, h, 10f, p.TextMutedColor, hAlign: 1);
+        g.FillRoundRect(x, y, w, h, 5f, hovered ? p.ControlHoverColor : p.WellColor);
+        g.DrawRoundRect(x, y, w, h, 5f, hovered ? p.SegmentActiveBorderColor : p.ControlBorderColor, 1f);
+        g.DrawText(label, x + 8f, y, w - 24f, h, 10.4f, p.TextPrimaryColor);
+        g.DrawText("▾", x + w - 17f, y, 13f, h, 10.4f, p.TextMutedColor, hAlign: 1);
         hits.AddButton(id, new UiRect(x, y, w, h), onOpen);
     }
 
     public static void DrawBadge(GdiPlusContext g, float x, float y, string text, ThemePalette p, bool accent = true)
     {
-        float w = Math.Max(22f, text.Length * 5.8f + 9f);
-        const float h = 14f;
-        g.FillRoundRect(x, y, w, h, 3f, accent ? p.AccentBadgeBgColor : p.ElevatedColor);
-        g.DrawRoundRect(x, y, w, h, 3f, accent ? p.AccentColor : p.ControlBorderColor, 0.9f);
-        g.DrawText(text, x, y, w, h, 7.8f, accent ? p.AccentColor : p.TextMutedColor, bold: true, hAlign: 1);
+        float textW = g.MeasureText(text, 8.8f, 120f, bold: true).Width;
+        float w = Math.Max(26f, MathF.Ceiling(textW + 12f));
+        const float h = 15f;
+        g.FillRoundRect(x, y, w, h, 3.5f, accent ? p.AccentBadgeBgColor : p.ElevatedColor);
+        g.DrawRoundRect(x, y, w, h, 3.5f, accent ? p.AccentColor : p.ControlBorderColor, 1f);
+        g.DrawText(text, x, y, w, h, 8.8f, accent ? p.AccentColor : p.TextMutedColor, bold: true, hAlign: 1);
     }
 
     public static void DrawCircularGauge(
@@ -333,7 +340,7 @@ internal static class UiWidgets
     {
         float x = cx - size * 0.5f;
         float y = cy;
-        float stroke = 4f;
+        float stroke = 4.5f;
         float inset = stroke * 0.5f;
 
         g.FillEllipse(x, y, size, size, p.WellColor);
@@ -346,7 +353,23 @@ internal static class UiWidgets
             g.DrawArc(x + inset, y + inset, size - stroke, size - stroke, -90f, sweep, ringColor, stroke);
         }
 
-        g.DrawText(valueText, x, y, size, size, 10.5f, p.TextPrimaryColor, bold: true, hAlign: 1);
-        g.DrawText(label, cx - 34f, y + size + 4f, 68f, 14f, 8.8f, p.TextMutedColor, hAlign: 1);
+        g.DrawText(valueText, x, y, size, size, 11.4f, p.TextPrimaryColor, bold: true, hAlign: 1);
+        g.DrawText(label, cx - 38f, y + size + 4f, 76f, 15f, 9.6f, p.TextSecondaryColor, bold: true, hAlign: 1);
+    }
+
+    public static void DrawScrollbarThumb(
+        GdiPlusContext g,
+        UiRect viewport,
+        float scrollOffset,
+        float maxScroll,
+        float totalContentH,
+        ThemePalette p)
+    {
+        if (maxScroll <= 1f || totalContentH <= viewport.Height || viewport.Height <= 10f) return;
+        float trackH = viewport.Height - 6f;
+        float thumbH = Math.Max(18f, trackH * (viewport.Height / totalContentH));
+        float ratio = Math.Clamp(scrollOffset / maxScroll, 0f, 1f);
+        float thumbY = viewport.Y + 3f + (trackH - thumbH) * ratio;
+        g.FillRoundRect(viewport.Right - 5f, thumbY, 3f, thumbH, 1.5f, p.TextMutedColor.WithAlpha(150));
     }
 }
