@@ -22,6 +22,7 @@ internal sealed class LinuxSettings
         "AudioSwitch");
 
     private static string EncryptedPath => Path.Combine(ConfigDir, "settings.dat");
+    private static string BackupEncryptedPath => Path.Combine(ConfigDir, "settings.dat.bak");
     private static string KeyPath => Path.Combine(ConfigDir, ".key");
 
     public bool ShowMediaPlayer { get; set; } = true;
@@ -34,6 +35,7 @@ internal sealed class LinuxSettings
     public string DockAnchor { get; set; } = "TopCenter";
     public int? CustomPosX { get; set; }
     public int? CustomPosY { get; set; }
+    public Dictionary<string, int> DisplayBrightnessLevels { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     private static readonly JsonSerializerOptions SafeJsonOptions = new()
     {
@@ -42,42 +44,58 @@ internal sealed class LinuxSettings
         ReadCommentHandling = JsonCommentHandling.Disallow
     };
 
+    private void Normalize()
+    {
+        SyncDelayMs = Math.Clamp(SyncDelayMs, 0, 350);
+        DockAnchor = LinuxWindowPlacementService.AnchorToSettingString(
+            LinuxWindowPlacementService.ParseAnchor(DockAnchor));
+
+        var clean = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        if (DisplayBrightnessLevels != null)
+        {
+            foreach (var kv in DisplayBrightnessLevels)
+            {
+                if (!string.IsNullOrWhiteSpace(kv.Key))
+                {
+                    clean[kv.Key] = Math.Clamp(kv.Value, 0, 100);
+                }
+            }
+        }
+        DisplayBrightnessLevels = clean;
+    }
+
+    private static LinuxSettings? TryLoadFromEncryptedPath(string path, byte[] key)
+    {
+        if (!File.Exists(path)) return null;
+        byte[] blob = File.ReadAllBytes(path);
+        byte[]? plain = DecryptWithAad(key, blob, AssociatedData);
+        if (plain == null) return null;
+        var loaded = JsonSerializer.Deserialize<LinuxSettings>(plain, SafeJsonOptions);
+        loaded?.Normalize();
+        return loaded;
+    }
+
     public static LinuxSettings Load()
     {
         try
         {
-            if (!File.Exists(EncryptedPath) || !File.Exists(KeyPath))
+            if (!File.Exists(KeyPath))
             {
-                string waveDockEnc = Path.Combine(WaveDockConfigDir, "settings.dat");
-                string waveDockKey = Path.Combine(WaveDockConfigDir, ".key");
-                if (File.Exists(waveDockEnc) && File.Exists(waveDockKey))
-                {
-                    byte[] legacyKey = Convert.FromBase64String(File.ReadAllText(waveDockKey, Encoding.UTF8).Trim());
-                    byte[] legacyBlob = File.ReadAllBytes(waveDockEnc);
-                    byte[]? legacyPlain = DecryptWithAad(legacyKey, legacyBlob, AssociatedData);
-                    if (legacyPlain != null)
-                    {
-                        var migrated = JsonSerializer.Deserialize<LinuxSettings>(legacyPlain, SafeJsonOptions) ?? new LinuxSettings();
-                        migrated.SyncDelayMs = Math.Clamp(migrated.SyncDelayMs, 0, 350);
-                        migrated.DockAnchor = LinuxWindowPlacementService.AnchorToSettingString(
-                            LinuxWindowPlacementService.ParseAnchor(migrated.DockAnchor));
-                        migrated.Save();
-                        return migrated;
-                    }
-                }
-                return new LinuxSettings();
+                return TryMigrateWaveDock() ?? new LinuxSettings();
             }
 
             byte[] key = Convert.FromBase64String(File.ReadAllText(KeyPath, Encoding.UTF8).Trim());
-            byte[] blob = File.ReadAllBytes(EncryptedPath);
-            byte[]? plain = DecryptWithAad(key, blob, AssociatedData);
-            var loaded = plain != null
-                ? JsonSerializer.Deserialize<LinuxSettings>(plain, SafeJsonOptions) ?? new LinuxSettings()
-                : new LinuxSettings();
-            loaded.SyncDelayMs = Math.Clamp(loaded.SyncDelayMs, 0, 350);
-            loaded.DockAnchor = LinuxWindowPlacementService.AnchorToSettingString(
-                LinuxWindowPlacementService.ParseAnchor(loaded.DockAnchor));
-            return loaded;
+            var primary = TryLoadFromEncryptedPath(EncryptedPath, key);
+            if (primary != null) return primary;
+
+            var backup = TryLoadFromEncryptedPath(BackupEncryptedPath, key);
+            if (backup != null)
+            {
+                backup.Save();
+                return backup;
+            }
+
+            return TryMigrateWaveDock() ?? new LinuxSettings();
         }
         catch
         {
@@ -86,17 +104,41 @@ internal sealed class LinuxSettings
         }
     }
 
+    private static LinuxSettings? TryMigrateWaveDock()
+    {
+        string waveDockEnc = Path.Combine(WaveDockConfigDir, "settings.dat");
+        string waveDockKey = Path.Combine(WaveDockConfigDir, ".key");
+        if (!File.Exists(waveDockEnc) || !File.Exists(waveDockKey)) return null;
+
+        byte[] legacyKey = Convert.FromBase64String(File.ReadAllText(waveDockKey, Encoding.UTF8).Trim());
+        var migrated = TryLoadFromEncryptedPath(waveDockEnc, legacyKey);
+        migrated?.Save();
+        return migrated;
+    }
+
     public void Save()
     {
+        string tempPath = EncryptedPath + ".tmp";
         try
         {
+            Normalize();
             Directory.CreateDirectory(ConfigDir);
             byte[] plain = JsonSerializer.SerializeToUtf8Bytes(this);
             byte[] output = EncryptWithAad(GetOrCreateKey(), plain, AssociatedData);
-            File.WriteAllBytes(EncryptedPath, output);
+            File.WriteAllBytes(tempPath, output);
+            RestrictOwnerOnly(tempPath, readOnly: false);
+
+            if (File.Exists(EncryptedPath))
+            {
+                try { File.Copy(EncryptedPath, BackupEncryptedPath, overwrite: true); } catch { }
+            }
+            File.Move(tempPath, EncryptedPath, overwrite: true);
             RestrictOwnerOnly(EncryptedPath, readOnly: false);
         }
-        catch { }
+        catch
+        {
+            try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+        }
     }
 
     public static byte[] EncryptWithAad(byte[] key, byte[] plain, byte[] aad)

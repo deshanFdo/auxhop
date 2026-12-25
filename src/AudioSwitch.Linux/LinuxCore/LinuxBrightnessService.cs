@@ -34,7 +34,7 @@ internal sealed class LinuxBrightnessService : IDisposable
     private readonly ConcurrentDictionary<string, int> _inflightWorkers = new();
     private bool _disposed;
 
-    public IReadOnlyList<LinuxDisplayBrightnessInfo> GetDisplays()
+    public IReadOnlyList<LinuxDisplayBrightnessInfo> GetDisplays(IReadOnlyDictionary<string, int>? savedLevelsToRestore = null)
     {
         if (_disposed) return Array.Empty<LinuxDisplayBrightnessInfo>();
 
@@ -141,6 +141,24 @@ internal sealed class LinuxBrightnessService : IDisposable
         foreach (var kv in nextTargets)
         {
             _targets[kv.Key] = kv.Value;
+        }
+
+        if (savedLevelsToRestore is { Count: > 0 })
+        {
+            for (int i = 0; i < result.Count; i++)
+            {
+                var info = result[i];
+                if (!info.IsSupported) continue;
+                if (!savedLevelsToRestore.TryGetValue(info.Id, out int savedPct)) continue;
+
+                int clamped = Math.Clamp(savedPct, 0, 100);
+                if (!info.IsSoftware && info.BrightnessPercent == clamped) continue;
+
+                if (ApplyBrightnessCore(info.Id, clamped, out _))
+                {
+                    result[i] = info with { BrightnessPercent = clamped };
+                }
+            }
         }
 
         return result;
