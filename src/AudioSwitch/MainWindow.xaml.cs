@@ -49,6 +49,7 @@ public partial class MainWindow : Window
     private bool _swipeTrackingDeck;
     private bool _swipeDragMoved;
     private long _lastWheelSwipeTicks;
+    private long _lastWorkingSetTrimTicks;
 
     private readonly DispatcherTimer _meterTimer = new();
     private readonly DispatcherTimer _collapseTimer = new();
@@ -178,6 +179,25 @@ public partial class MainWindow : Window
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetMonitorInfoW(IntPtr hMonitor, ref NativeMonitorInfo lpmi);
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetCurrentProcess();
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetProcessWorkingSetSize(IntPtr hProcess, IntPtr dwMinimumWorkingSetSize, IntPtr dwMaximumWorkingSetSize);
+
+    private void TrimIdleWorkingSet()
+    {
+        long now = Environment.TickCount64;
+        if (now - _lastWorkingSetTrimTicks < 12_000) return;
+        _lastWorkingSetTrimTicks = now;
+        try
+        {
+            SetProcessWorkingSetSize(GetCurrentProcess(), new IntPtr(-1), new IntPtr(-1));
+        }
+        catch { }
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct NativeRect
@@ -366,7 +386,7 @@ public partial class MainWindow : Window
             await _media.InitializeAsync();
             _media.SetPreferredProvider(_settings.UseYouTubeMusicDefault);
             _musicApp?.SyncAllStates(_settings.HideSpotifyToTray);
-            _ = MaybeCheckForUpdateAsync(startDelayMs: 4000);
+            SyncCustomizeUpdateCard();
             if (_expandOnLaunch)
             {
                 ExpandIslandFromWake();
@@ -423,9 +443,8 @@ public partial class MainWindow : Window
             }
             _musicApp?.Dispose();
             _lyricsCts?.Cancel();
-            _lyricsPrewarmCts?.Cancel();
-            _lyrics.Dispose();
-            _updater.Dispose();
+            _lyrics?.Dispose();
+            _updater?.Dispose();
             _brightness.Dispose();
             _media.Dispose();
             _peakSampler.OutputAudioActivityChanged -= OnOutputAudioActivityChanged;
@@ -786,6 +805,7 @@ public partial class MainWindow : Window
                 IslandShell.BorderThickness = new Thickness(0);
                 EnsureTopmostNoActivate();
                 UpdatePeakSamplerTargets();
+                TrimIdleWorkingSet();
             }
         }
     }
@@ -864,7 +884,10 @@ public partial class MainWindow : Window
         _state = IslandState.CompactPill;
         _collapseTimer.Stop();
         UpdatePeakSamplerTargets();
-        _ = RefreshTelemetryAsync();
+        if (_settings.ShowPillBattery && (_settings.ShowLaptopBattery || _settings.ShowBluetoothBatteries))
+        {
+            _ = RefreshTelemetryAsync();
+        }
 
         double curH = double.IsNaN(IslandShell.Height) ? IslandShell.ActualHeight : IslandShell.Height;
         if (curH <= 0) curH = LineHeight;
@@ -896,20 +919,21 @@ public partial class MainWindow : Window
         _collapseTimer.Stop();
         Activate();
         UpdatePeakSamplerTargets();
-        _ = RefreshTelemetryAsync();
+        if (_activePage == IslandPage.Battery)
+        {
+            _ = RefreshTelemetryAsync();
+        }
 
         IslandShell.BorderThickness = new Thickness(1);
         ThinLineView.Visibility = Visibility.Collapsed;
         CompactPillView.Visibility = Visibility.Collapsed;
         ExpandedDeckView.Visibility = Visibility.Visible;
-        _ = MaybeCheckForUpdateAsync();
         if (_activeAudioSubTab == AudioSubTab.Apps) RefreshAppRoutesPanel(reapplyPins: true);
 
         ExpandedDeckView.Measure(new Size(ExpandedWidth - 2, double.PositiveInfinity));
         double targetHeight = Math.Clamp(ExpandedDeckView.DesiredSize.Height + 6, 170, 520);
         UpdatePageIndicatorVisuals(animateSlide: false);
         UpdateSubTabIndicatorPosition(animate: false);
-        PrewarmLyricsIfOnMediaTab();
 
         double curH = double.IsNaN(IslandShell.Height) ? IslandShell.ActualHeight : IslandShell.Height;
         if (curH <= 0) curH = PillHeight;
@@ -975,8 +999,9 @@ public partial class MainWindow : Window
                 _beaconRunning = false;
             }
 
+            bool screensaverActive = DvdScreensaverCoordinator.IsActive;
             bool hasAnyAudio = (_lastMedia.HasSession && _lastMedia.IsPlaying) || _peakSampler.HasRecentOutAudio;
-            bool reactivePlaying = IsVisible && hasAnyAudio && SystemParameters.ClientAreaAnimation && outId != null;
+            bool reactivePlaying = !screensaverActive && IsVisible && hasAnyAudio && SystemParameters.ClientAreaAnimation && outId != null;
             if (reactivePlaying)
             {
                 if (!_meterTimer.IsEnabled) _meterTimer.Start();
@@ -985,7 +1010,7 @@ public partial class MainWindow : Window
             else
             {
                 _meterTimer.Stop();
-                _peakSampler.SetTargets(outId, null, enabled: false, monitorLowPower: IsVisible && outId != null);
+                _peakSampler.SetTargets(outId, null, enabled: false, monitorLowPower: !screensaverActive && IsVisible && outId != null);
             }
             return;
         }
@@ -994,11 +1019,12 @@ public partial class MainWindow : Window
         {
             _meterTimer.Start();
         }
-        if (_state == IslandState.ExpandedDeck && !_telemetryTimer.IsEnabled)
+        bool needsTelemetryTimer = _state == IslandState.ExpandedDeck && _activePage == IslandPage.Battery;
+        if (needsTelemetryTimer && !_telemetryTimer.IsEnabled)
         {
             _telemetryTimer.Start();
         }
-        else if (_state != IslandState.ExpandedDeck && _telemetryTimer.IsEnabled)
+        else if (!needsTelemetryTimer && _telemetryTimer.IsEnabled)
         {
             _telemetryTimer.Stop();
         }
@@ -1025,6 +1051,7 @@ public partial class MainWindow : Window
 
     private void OnAudioStateChanged()
     {
+        SystemStatusService.InvalidateBluetoothBatteryCache();
         Dispatcher.BeginInvoke(() =>
         {
             _refreshDebounceTimer.Stop();
@@ -2309,6 +2336,7 @@ public partial class MainWindow : Window
             UpdateMediaProgressVisuals();
         }
         UpdateMediaProgressState();
+        UpdatePeakSamplerTargets();
     }
 
     private void SpringExpandedHeightToFit()
@@ -2411,7 +2439,6 @@ public partial class MainWindow : Window
 
         NavMediaBtn.Visibility = pages.Contains(IslandPage.Media) ? Visibility.Visible : Visibility.Collapsed;
         NavBatteryBtn.Visibility = pages.Contains(IslandPage.Battery) ? Visibility.Visible : Visibility.Collapsed;
-        PrewarmLyricsIfOnMediaTab();
 
         int cols = pages.Count;
         if (IslandSwitcherStrip.Child is Grid navGrid && navGrid.ColumnDefinitions.Count == 3)
@@ -3122,7 +3149,12 @@ public partial class MainWindow : Window
         PinButton.Foreground = ThemeManager.Current.TextMutedBrush;
         _collapseTimer.Stop();
         CollapseToThinLine();
-        DvdScreensaverCoordinator.Start(onAfterWake: () => Dispatcher.BeginInvoke(EnsureTopmostNoActivate));
+        DvdScreensaverCoordinator.Start(onAfterWake: () => Dispatcher.BeginInvoke(() =>
+        {
+            UpdatePeakSamplerTargets();
+            EnsureTopmostNoActivate();
+        }));
+        UpdatePeakSamplerTargets();
     }
 
     private void DisplayBrightnessSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)

@@ -772,7 +772,7 @@ internal sealed class BackgroundPeakSampler : IDisposable
                 }
 
                 bool fast = _active || _hasRecentOutAudio;
-                Thread.Sleep(fast ? 24 : 150);
+                Thread.Sleep(fast ? 24 : 250);
             }
         }
         catch (OperationCanceledException)

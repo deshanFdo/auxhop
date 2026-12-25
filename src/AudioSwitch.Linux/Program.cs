@@ -45,14 +45,37 @@ internal static class Program
             return 0;
         }
 
-        if (!LinuxInstallerService.VerifyInstalledIntegrity())
+        bool isPortable = args.Any(a => a.Equals("--portable", StringComparison.OrdinalIgnoreCase));
+        if (!isPortable)
+        {
+            try
+            {
+                string? exeDir = Path.GetDirectoryName(Environment.ProcessPath);
+                if (!string.IsNullOrWhiteSpace(exeDir) && File.Exists(Path.Combine(exeDir, "auxhop.portable")))
+                {
+                    isPortable = true;
+                }
+            }
+            catch { }
+        }
+
+        if (!isPortable && !LinuxInstallerService.VerifyInstalledIntegrity())
         {
             Console.Error.WriteLine("AuxHop integrity check failed: installed binary was modified outside the installer.");
             return 1;
         }
 
-        using var instanceLock = TryAcquireInstanceLock(out bool lockSupported);
-        if (lockSupported && instanceLock == null)
+        if (args.Contains("--smoke-test", StringComparer.OrdinalIgnoreCase))
+        {
+            Console.WriteLine($"AuxHop Linux v{AppVersion} smoke-test ok (portable={isPortable})");
+            return 0;
+        }
+
+        bool lockSupported = false;
+        using var instanceLock = isPortable
+            ? null
+            : TryAcquireInstanceLock(out lockSupported);
+        if (!isPortable && lockSupported && instanceLock == null)
         {
             // Silently ignore duplicate openings when AuxHop is already running.
             return 0;
@@ -95,7 +118,7 @@ internal static class Program
         var v = typeof(Program).Assembly.GetName().Version;
         if (v is { Major: > 0 })
             return $"{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}";
-        return "1.8.7";
+        return "1.8.8";
     }
 
     private static void PrintUsage()
@@ -103,6 +126,7 @@ internal static class Program
         Console.WriteLine($"AuxHop Linux v{AppVersion}");
         Console.WriteLine("Usage: auxhop [option]");
         Console.WriteLine("  (no args)    Launch the Dynamic Island UI and tray icon");
+        Console.WriteLine("  --portable   Run standalone without writing install entries or lock files");
         Console.WriteLine("  --diag       Print PipeWire/PulseAudio, Bluetooth battery & MPRIS diagnostics");
         Console.WriteLine("  --install    Install user-local binary and desktop/autostart entries");
         Console.WriteLine("  --uninstall  Remove user-local installation cleanly");
@@ -134,7 +158,7 @@ internal static class Program
             Console.WriteLine($"  [{src.Category}] {src.FriendlyName} ({src.Name}) | Default={src.IsDefault} | Muted={src.IsMuted} | Vol={src.VolumePercent}%");
         }
 
-        var bats = LinuxTelemetryService.ReadConnectedBluetoothBatteries();
+        var bats = LinuxTelemetryService.ReadConnectedBluetoothBatteries(forceRefresh: true);
         Console.WriteLine($"Detected {bats.Count} connected Bluetooth batteries:");
         foreach (var b in bats)
         {

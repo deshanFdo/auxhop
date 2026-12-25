@@ -41,10 +41,23 @@ internal sealed class SystemStatusService
     private static readonly DevPropKey DevPkeyContainerId =
         new(new Guid("8C7ED206-3F8A-4827-B3AB-AE9E1FAEFC6C"), 2);
 
+    private const long BtBatteryCacheTtlMs = 10_000;
+    private static readonly object BtBatteryCacheLock = new();
+    private static IReadOnlyList<BluetoothBatteryInfo> _cachedBtBatteries = Array.Empty<BluetoothBatteryInfo>();
+    private static long _cachedBtTimestampTicks;
+
     private ulong _prevIdle;
     private ulong _prevKernel;
     private ulong _prevUser;
     private bool _hasPrevCpu;
+
+    public static void InvalidateBluetoothBatteryCache()
+    {
+        lock (BtBatteryCacheLock)
+        {
+            _cachedBtTimestampTicks = 0;
+        }
+    }
 
     public SystemTelemetrySnapshot CaptureSnapshot(bool includeBluetoothBattery = true)
     {
@@ -74,21 +87,126 @@ internal sealed class SystemStatusService
             btBatteries);
     }
 
-    public static IReadOnlyList<BluetoothBatteryInfo> ReadBluetoothBatteries()
+    private sealed record BluetoothBatteryCandidate(
+        string CleanName,
+        int Percent,
+        bool IsDirectConnected,
+        Guid ContainerId);
+
+    public static IReadOnlyList<BluetoothBatteryInfo> ReadBluetoothBatteries(bool forceRefresh = false)
     {
+        long now = Environment.TickCount64;
+        if (!forceRefresh)
+        {
+            lock (BtBatteryCacheLock)
+            {
+                if (_cachedBtTimestampTicks != 0 && (now - _cachedBtTimestampTicks) < BtBatteryCacheTtlMs)
+                {
+                    return _cachedBtBatteries;
+                }
+            }
+        }
+
         var results = new List<BluetoothBatteryInfo>();
         var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         // Windows 11 often marks the HFP AG battery sub-node IsConnected=False while A2DP audio is connected,
         // so also collect ContainerIds of connected Bluetooth/Media device nodes sharing the headset container.
+        // Walk GuidDevClassBluetooth once for both connected containers and candidate battery values.
         var connectedContainers = new HashSet<Guid>();
-        CollectConnectedContainerIds(GuidDevClassBluetooth, connectedContainers);
+        var btCandidates = new List<BluetoothBatteryCandidate>();
+        ScanBluetoothClassUnified(connectedContainers, btCandidates);
         CollectConnectedContainerIds(GuidDevClassMedia, connectedContainers);
 
-        ScanClassForBattery(GuidDevClassSystem, connectedContainers, results, seenNames);
-        ScanClassForBattery(GuidDevClassBluetooth, connectedContainers, results, seenNames);
+        foreach (var candidate in btCandidates)
+        {
+            bool connected = candidate.IsDirectConnected
+                || (candidate.ContainerId != Guid.Empty && connectedContainers.Contains(candidate.ContainerId));
+            if (connected && seenNames.Add(candidate.CleanName))
+            {
+                results.Add(new BluetoothBatteryInfo(candidate.CleanName, candidate.Percent));
+            }
+        }
 
-        return results;
+        ScanClassForBattery(GuidDevClassSystem, connectedContainers, results, seenNames);
+
+        IReadOnlyList<BluetoothBatteryInfo> snapshot = results.Count == 0
+            ? Array.Empty<BluetoothBatteryInfo>()
+            : results.ToArray();
+
+        lock (BtBatteryCacheLock)
+        {
+            _cachedBtBatteries = snapshot;
+            _cachedBtTimestampTicks = Environment.TickCount64;
+        }
+
+        return snapshot;
+    }
+
+    private static void ScanBluetoothClassUnified(
+        HashSet<Guid> connectedContainers,
+        List<BluetoothBatteryCandidate> candidates)
+    {
+        Guid classGuid = GuidDevClassBluetooth;
+        IntPtr devInfo = SetupDiGetClassDevsW(ref classGuid, IntPtr.Zero, IntPtr.Zero, DigcfPresent);
+        if (devInfo == IntPtr.Zero || devInfo == new IntPtr(-1)) return;
+
+        try
+        {
+            var devData = new SpDevInfoData { cbSize = (uint)Marshal.SizeOf<SpDevInfoData>() };
+            var batteryKey = DevPkeyBluetoothBattery;
+            var connectedKey = DevPkeyIsConnected;
+            var containerKey = DevPkeyContainerId;
+            var nameKey = DevPkeyFriendlyName;
+            var descKey = DevPkeyDeviceDesc;
+            byte[] buf = new byte[512];
+
+            for (uint index = 0; SetupDiEnumDeviceInfo(devInfo, index, ref devData); index++)
+            {
+                bool isConnected = IsDeviceConnected(devInfo, ref devData, ref connectedKey, buf);
+                bool hasContainer = TryReadGuidProperty(devInfo, ref devData, ref containerKey, buf, out Guid cid)
+                                    && cid != Guid.Empty;
+                if (isConnected && hasContainer)
+                {
+                    connectedContainers.Add(cid);
+                }
+
+                if (!SetupDiGetDevicePropertyW(
+                        devInfo,
+                        ref devData,
+                        ref batteryKey,
+                        out uint propType,
+                        buf,
+                        (uint)buf.Length,
+                        out uint reqSize,
+                        0))
+                {
+                    continue;
+                }
+
+                int pct = -1;
+                if (reqSize >= 1 && (propType == 3 || propType == 7 || propType == 6))
+                {
+                    pct = buf[0];
+                }
+                if (pct < 0 || pct > 100) continue;
+
+                string? rawName = ReadStringProperty(devInfo, ref devData, ref nameKey, buf)
+                                  ?? ReadStringProperty(devInfo, ref devData, ref descKey, buf);
+                if (string.IsNullOrWhiteSpace(rawName)) continue;
+
+                string cleanName = rawName
+                    .Replace(" Hands-Free AG", "", StringComparison.OrdinalIgnoreCase)
+                    .Replace(" Hands-Free", "", StringComparison.OrdinalIgnoreCase)
+                    .Trim();
+
+                candidates.Add(new BluetoothBatteryCandidate(cleanName, pct, isConnected, hasContainer ? cid : Guid.Empty));
+            }
+        }
+        finally
+        {
+            SetupDiDestroyDeviceInfoList(devInfo);
+        }
     }
 
     private static void CollectConnectedContainerIds(Guid classGuid, HashSet<Guid> connectedContainers)

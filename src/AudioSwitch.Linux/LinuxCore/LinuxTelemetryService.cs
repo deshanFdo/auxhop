@@ -151,11 +151,35 @@ internal sealed class LinuxTelemetryService
         }
     }
 
+    private const long BtBatteryCacheTtlMs = 10_000;
+    private static readonly object BtBatteryCacheLock = new();
+    private static IReadOnlyList<LinuxBluetoothBattery> _cachedBtBatteries = Array.Empty<LinuxBluetoothBattery>();
+    private static long _cachedBtTimestampTicks;
+
+    public static void InvalidateBluetoothBatteryCache()
+    {
+        lock (BtBatteryCacheLock)
+        {
+            _cachedBtTimestampTicks = 0;
+        }
+    }
+
     /// <summary>
     /// Reads connected-only Bluetooth headset batteries via BlueZ (org.bluez.Battery1) and UPower fallback.
     /// </summary>
-    public static IReadOnlyList<LinuxBluetoothBattery> ReadConnectedBluetoothBatteries()
+    public static IReadOnlyList<LinuxBluetoothBattery> ReadConnectedBluetoothBatteries(bool forceRefresh = false)
     {
+        long now = Environment.TickCount64;
+        if (!forceRefresh)
+        {
+            lock (BtBatteryCacheLock)
+            {
+                if (_cachedBtTimestampTicks != 0 && (now - _cachedBtTimestampTicks) < BtBatteryCacheTtlMs)
+                {
+                    return _cachedBtBatteries;
+                }
+            }
+        }
         var list = new List<LinuxBluetoothBattery>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -225,6 +249,16 @@ internal sealed class LinuxTelemetryService
             }
         }
 
-        return list;
+        IReadOnlyList<LinuxBluetoothBattery> snapshot = list.Count == 0
+            ? Array.Empty<LinuxBluetoothBattery>()
+            : list.ToArray();
+
+        lock (BtBatteryCacheLock)
+        {
+            _cachedBtBatteries = snapshot;
+            _cachedBtTimestampTicks = Environment.TickCount64;
+        }
+
+        return snapshot;
     }
 }
