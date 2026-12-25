@@ -56,6 +56,9 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _telemetryTimer = new();
     private readonly DispatcherTimer _mediaProgressTimer = new();
     private readonly DispatcherTimer _pillVolumeHudTimer = new();
+    private readonly DispatcherTimer _brightnessSaveDebounceTimer = new();
+    private bool _hasPendingBrightnessSave;
+    private bool _hasRestoredBrightnessOnBoot;
     private NativeTrayIcon? _trayIcon;
 
     private sealed class BtRingItem
@@ -327,6 +330,9 @@ public partial class MainWindow : Window
         _pillVolumeHudTimer.Interval = TimeSpan.FromMilliseconds(1450);
         _pillVolumeHudTimer.Tick += (_, _) => ClearPillVolumeHud(collapseIfPeek: true);
 
+        _brightnessSaveDebounceTimer.Interval = TimeSpan.FromMilliseconds(350);
+        _brightnessSaveDebounceTimer.Tick += (_, _) => FlushPendingBrightnessSave();
+
         foreach (var slider in new[]
         {
             AuxVolumeSlider, BtVolumeSlider, SpeakersVolumeSlider,
@@ -407,6 +413,8 @@ public partial class MainWindow : Window
             _telemetryTimer.Stop();
             _mediaProgressTimer.Stop();
             _pillVolumeHudTimer.Stop();
+            FlushPendingBrightnessSave();
+            DvdScreensaverCoordinator.WakeAll();
             if (_trayIcon != null)
             {
                 _trayIcon.Visible = false;
@@ -494,13 +502,17 @@ public partial class MainWindow : Window
             {
                 SnapToCurrentScreenTopCenter(animate: false);
                 EnsureTopmostNoActivate();
+                if (_settings.ShowScreenBrightness)
+                {
+                    _ = RefreshDisplaysBrightnessAsync(restoreSaved: true);
+                }
             });
         }
     }
 
     private void EnsureTopmostNoActivate()
     {
-        if (!IsVisible) return;
+        if (!IsVisible || DvdScreensaverCoordinator.IsActive) return;
         if (WindowState == WindowState.Minimized)
         {
             WindowState = WindowState.Normal;
@@ -529,7 +541,7 @@ public partial class MainWindow : Window
                 EnsureTopmostNoActivate();
                 if (msg == WmDisplayChange && _settings.ShowScreenBrightness)
                 {
-                    _ = RefreshDisplaysBrightnessAsync();
+                    _ = RefreshDisplaysBrightnessAsync(restoreSaved: true);
                 }
             });
         }
@@ -560,6 +572,7 @@ public partial class MainWindow : Window
         [
             new("Open Audio Island", () => Dispatcher.Invoke(ExpandIslandFromWake)),
             new("Quick Swap (AUX <-> Bluetooth)", () => Dispatcher.Invoke(() => SwapButton_Click(this, new RoutedEventArgs()))),
+            new("Sleep Screen (DVD)", () => Dispatcher.Invoke(LaunchDvdSleepMode)),
             null,
             new("Collapse to Top Line", () => Dispatcher.Invoke(CollapseToThinLine)),
             new("Recenter at Top", () => Dispatcher.Invoke(PositionTopCenter)),
@@ -3014,7 +3027,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task RefreshDisplaysBrightnessAsync()
+    private async Task RefreshDisplaysBrightnessAsync(bool restoreSaved = false)
     {
         if (!_settings.ShowScreenBrightness)
         {
@@ -3029,7 +3042,10 @@ public partial class MainWindow : Window
         _displayRefreshInFlight = true;
         try
         {
-            var items = await Task.Run(() => _brightness.GetDisplays());
+            var savedToRestore = restoreSaved && _settings.DisplayBrightnessLevels.Count > 0
+                ? new Dictionary<string, int>(_settings.DisplayBrightnessLevels, StringComparer.OrdinalIgnoreCase)
+                : null;
+            var items = await Task.Run(() => _brightness.GetDisplays(savedToRestore));
             if (!IsLoaded || !_settings.ShowScreenBrightness) return;
 
             var rows = items.Select(d =>
@@ -3087,6 +3103,28 @@ public partial class MainWindow : Window
         }
     }
 
+    private void FlushPendingBrightnessSave()
+    {
+        _brightnessSaveDebounceTimer.Stop();
+        if (!_hasPendingBrightnessSave) return;
+        _hasPendingBrightnessSave = false;
+        _settings.Save();
+    }
+
+    private void SleepDvdBtn_Click(object sender, RoutedEventArgs e)
+    {
+        LaunchDvdSleepMode();
+    }
+
+    private void LaunchDvdSleepMode()
+    {
+        _isPinnedOpen = false;
+        PinButton.Foreground = ThemeManager.Current.TextMutedBrush;
+        _collapseTimer.Stop();
+        CollapseToThinLine();
+        DvdScreensaverCoordinator.Start(onAfterWake: () => Dispatcher.BeginInvoke(EnsureTopmostNoActivate));
+    }
+
     private void DisplayBrightnessSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (_isUpdatingDisplaySliders || _isUpdatingUi) return;
@@ -3098,6 +3136,11 @@ public partial class MainWindow : Window
         {
             row.BrightnessPercent = pct;
         }
+
+        _settings.DisplayBrightnessLevels[displayId] = pct;
+        _hasPendingBrightnessSave = true;
+        _brightnessSaveDebounceTimer.Stop();
+        _brightnessSaveDebounceTimer.Start();
 
         _brightness.QueueSetBrightness(displayId, pct, (_, ok, err) =>
         {
@@ -3430,7 +3473,9 @@ public partial class MainWindow : Window
         DisplaysBrightnessCard.Visibility = _settings.ShowScreenBrightness ? Visibility.Visible : Visibility.Collapsed;
         if (_settings.ShowScreenBrightness)
         {
-            _ = RefreshDisplaysBrightnessAsync();
+            bool restore = !_hasRestoredBrightnessOnBoot;
+            _hasRestoredBrightnessOnBoot = true;
+            _ = RefreshDisplaysBrightnessAsync(restoreSaved: restore);
         }
 
         var enabled = GetEnabledPages();

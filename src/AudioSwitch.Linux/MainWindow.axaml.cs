@@ -108,6 +108,9 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _collapseTimer = new();
     private readonly DispatcherTimer _telemetryTimer = new();
     private readonly DispatcherTimer _dragSaveTimer = new();
+    private readonly DispatcherTimer _brightnessSaveDebounceTimer = new();
+    private bool _hasPendingBrightnessSave;
+    private bool _hasRestoredBrightnessOnBoot;
 
     private LinuxSettings _settings = new();
     private IslandState _state = IslandState.ThinLine;
@@ -150,6 +153,9 @@ public partial class MainWindow : Window
         _telemetryTimer.Interval = TimeSpan.FromSeconds(2);
         _telemetryTimer.Tick += (_, _) => RefreshTelemetry();
 
+        _brightnessSaveDebounceTimer.Interval = TimeSpan.FromMilliseconds(350);
+        _brightnessSaveDebounceTimer.Tick += (_, _) => FlushPendingBrightnessSave();
+
         _dragSaveTimer.Interval = TimeSpan.FromMilliseconds(450);
         _dragSaveTimer.Tick += (_, _) =>
         {
@@ -185,12 +191,13 @@ public partial class MainWindow : Window
             _isUpdatingUi = false;
 
             var ver = typeof(MainWindow).Assembly.GetName().Version;
-            string verLabel = ver is { Major: > 0 } ? $"{ver.Major}.{ver.Minor}.{Math.Max(0, ver.Build)}" : "1.8.6";
+            string verLabel = ver is { Major: > 0 } ? $"{ver.Major}.{ver.Minor}.{Math.Max(0, ver.Build)}" : "1.8.7";
             StatusBanner.Text = $"AuxHop Linux v{verLabel}";
 
             if (_settings.ShowScreenBrightness)
             {
-                _ = RefreshDisplaysBrightnessAsync();
+                _hasRestoredBrightnessOnBoot = true;
+                _ = RefreshDisplaysBrightnessAsync(restoreSaved: true);
             }
 
             _mpris.SetPreferredProvider(_settings.UseYouTubeMusicDefault);
@@ -233,7 +240,7 @@ public partial class MainWindow : Window
 
         Deactivated += (_, _) =>
         {
-            if (_state != IslandState.ThinLine && !_isUserDragging)
+            if (_state != IslandState.ThinLine && !_isUserDragging && !LinuxDvdScreensaverCoordinator.IsActive)
             {
                 CollapseToThinLine();
             }
@@ -241,6 +248,8 @@ public partial class MainWindow : Window
 
         Closed += (_, _) =>
         {
+            FlushPendingBrightnessSave();
+            LinuxDvdScreensaverCoordinator.WakeAll();
             _audio.StopMirror();
             _audio.Dispose();
             _brightness.Dispose();
@@ -248,6 +257,7 @@ public partial class MainWindow : Window
             _collapseTimer.Stop();
             _telemetryTimer.Stop();
             _dragSaveTimer.Stop();
+            _brightnessSaveDebounceTimer.Stop();
         };
     }
 
@@ -523,7 +533,8 @@ public partial class MainWindow : Window
             RefreshTelemetry();
             if (_settings.ShowScreenBrightness)
             {
-                _ = RefreshDisplaysBrightnessAsync();
+                _hasRestoredBrightnessOnBoot = true;
+                _ = RefreshDisplaysBrightnessAsync(restoreSaved: true);
             }
         }
     }
@@ -1069,7 +1080,9 @@ public partial class MainWindow : Window
         DisplaysBrightnessCard.IsVisible = _settings.ShowScreenBrightness;
         if (_settings.ShowScreenBrightness)
         {
-            _ = RefreshDisplaysBrightnessAsync();
+            bool restore = !_hasRestoredBrightnessOnBoot;
+            _hasRestoredBrightnessOnBoot = true;
+            _ = RefreshDisplaysBrightnessAsync(restoreSaved: restore);
         }
         else
         {
@@ -1078,7 +1091,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task RefreshDisplaysBrightnessAsync()
+    private async Task RefreshDisplaysBrightnessAsync(bool restoreSaved = false)
     {
         if (!_settings.ShowScreenBrightness)
         {
@@ -1091,7 +1104,10 @@ public partial class MainWindow : Window
         _displayRefreshInFlight = true;
         try
         {
-            var items = await Task.Run(() => _brightness.GetDisplays());
+            var savedToRestore = restoreSaved && _settings.DisplayBrightnessLevels.Count > 0
+                ? new Dictionary<string, int>(_settings.DisplayBrightnessLevels, StringComparer.OrdinalIgnoreCase)
+                : null;
+            var items = await Task.Run(() => _brightness.GetDisplays(savedToRestore));
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
                 if (!_settings.ShowScreenBrightness) return;
@@ -1133,6 +1149,20 @@ public partial class MainWindow : Window
         _ = RefreshDisplaysBrightnessAsync();
     }
 
+    private void FlushPendingBrightnessSave()
+    {
+        _brightnessSaveDebounceTimer.Stop();
+        if (!_hasPendingBrightnessSave) return;
+        _hasPendingBrightnessSave = false;
+        _settings.Save();
+    }
+
+    private void SleepDvdBtn_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        CollapseToThinLine();
+        LinuxDvdScreensaverCoordinator.Start(this);
+    }
+
     private void DisplayBrightnessSlider_ValueChanged(object? sender, Avalonia.Controls.Primitives.RangeBaseValueChangedEventArgs e)
     {
         if (_isUpdatingDisplaySliders || _isUpdatingUi) return;
@@ -1144,6 +1174,11 @@ public partial class MainWindow : Window
         {
             row.BrightnessPercent = pct;
         }
+
+        _settings.DisplayBrightnessLevels[id] = pct;
+        _hasPendingBrightnessSave = true;
+        _brightnessSaveDebounceTimer.Stop();
+        _brightnessSaveDebounceTimer.Start();
 
         _brightness.QueueSetBrightness(id, pct, (_, ok, err) =>
         {

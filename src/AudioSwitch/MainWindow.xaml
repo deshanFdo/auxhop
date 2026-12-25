@@ -1220,7 +1220,14 @@
                                 <StackPanel>
                                     <Border BorderBrush="{DynamicResource BrushDivider}" BorderThickness="0,0,0,1" Padding="9,8">
                                         <StackPanel>
-                                            <TextBlock Text="POWER &amp; DEVICES" FontSize="9.2" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextMuted}" Margin="0,0,0,7"/>
+                                            <Grid Margin="0,0,0,7">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="POWER &amp; DEVICES" FontSize="9.2" FontWeight="SemiBold" Foreground="{DynamicResource BrushTextMuted}" VerticalAlignment="Center"/>
+                                                <Button x:Name="SleepDvdBtn" Grid.Column="1" Content="DVD Sleep" ToolTip="Launch multi-monitor bouncing DVD sleep screensaver while music keeps playing" FontSize="8.8" Padding="8,2" Style="{StaticResource GlassActionButtonStyle}" Click="SleepDvdBtn_Click"/>
+                                            </Grid>
                                             <WrapPanel HorizontalAlignment="Center">
                                                 <StackPanel x:Name="LaptopRingCard" Width="82" Margin="3,0,3,2" HorizontalAlignment="Center">
                                                     <controls:CircularGauge x:Name="DeckLaptopRing"

@@ -353,7 +353,10 @@
                         <StackPanel x:Name="BatteryPage" IsVisible="False" Spacing="6">
                             <Border CornerRadius="12" Background="#4A0D131F" BorderBrush="#24FFFFFF" BorderThickness="1" Padding="10,8">
                                 <StackPanel Spacing="6">
-                                    <TextBlock Text="Connected Devices &amp; Power" FontSize="11.2" FontWeight="SemiBold" Foreground="#CBD5E1"/>
+                                    <Grid ColumnDefinitions="*,Auto">
+                                        <TextBlock Text="Connected Devices &amp; Power" FontSize="11.2" FontWeight="SemiBold" Foreground="#CBD5E1" VerticalAlignment="Center"/>
+                                        <Button x:Name="SleepDvdBtn" Grid.Column="1" Classes="glassBtn" Content="DVD Sleep" FontSize="9.5" ToolTip.Tip="Launch multi-monitor bouncing DVD sleep screensaver while music keeps playing" Click="SleepDvdBtn_Click"/>
+                                    </Grid>
                                     <TextBlock x:Name="LaptopPowerText" Text="Laptop: Checking..." FontSize="11" Foreground="#34D399"/>
                                     <ItemsControl x:Name="BtBatteriesList">
                                         <ItemsControl.ItemTemplate>
@@ -431,7 +434,7 @@
                                     <CheckBox x:Name="HideMusicCheck" Grid.Column="1" IsChecked="True" Content="Hide music to tray" FontSize="10" IsCheckedChanged="SettingsCheck_Changed"/>
                                 </Grid>
                                 <CheckBox x:Name="ShowBrightnessCheck" IsChecked="False" Content="Screen brightness sliders (Battery tab)" FontSize="10" IsCheckedChanged="SettingsCheck_Changed"/>
-                                <TextBlock x:Name="StatusBanner" Text="AuxHop Linux v1.8.6" FontSize="9.5" Foreground="#93C5FD" TextTrimming="CharacterEllipsis"/>
+                                <TextBlock x:Name="StatusBanner" Text="AuxHop Linux v1.8.7" FontSize="9.5" Foreground="#93C5FD" TextTrimming="CharacterEllipsis"/>
                             </StackPanel>
                         </Border>
                     </StackPanel>

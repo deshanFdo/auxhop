@@ -6,9 +6,9 @@
 > Don't. AuxHop docks an iOS-inspired Dynamic Island at the top edge of your screen so you can switch AUX, Bluetooth headsets, speakers, and microphones in a single click, without touching a cable.
 
 - **Live Website & Download:** https://auxhop.vercel.app
-- **Windows Download (`v1.8.6`, Self-Contained):** https://auxhop.vercel.app/download
-- **Ubuntu / Debian `.deb` (`v1.8.6`, Self-Contained):** https://auxhop.vercel.app/download-deb
-- **Linux Generic `.tar.gz` (`v1.8.6`):** https://auxhop.vercel.app/download-linux
+- **Windows Download (`v1.8.7`, Self-Contained):** https://auxhop.vercel.app/download
+- **Ubuntu / Debian `.deb` (`v1.8.7`, Self-Contained):** https://auxhop.vercel.app/download-deb
+- **Linux Generic `.tar.gz` (`v1.8.7`):** https://auxhop.vercel.app/download-linux
 - **Architecture Deep Dive:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - **Feature Requests & Bug Reports:** Need a new feature or caught a bug? Let me know at [deshanfernando67@gmail.com](mailto:deshanfernando67@gmail.com?subject=AuxHop%20Feature%20Request%20or%20Bug) or [open an issue](https://github.com/deshanFdo/auxhop/issues).
 
@@ -29,9 +29,10 @@
   - Switch cleanly between **Spotify** and **YouTube Music** with targeted single-player exclusivity (`Spotify <-> YouTube Music` only, so pausing music or watching normal browser YouTube videos is never interrupted), Chromium watch-history auto-resume, auto-launch on Play (with a guided install prompt if Spotify or YT Music isn't installed), Windows **Hidden Icons `^`** / Linux `MPRIS2`, and **two-stage in-app lyrics** (`Lyrics` button queries Stage 1 album-aware `LRCLIB` exact/tight timing with LRC `[offset:]` support, full-artist + studio/live/acoustic/remix version parity, inline `-0.5s`/`+0.5s` sync nudge, and `Next` match switcher; if missing, shows an explicit **`Show lyrics from the web`** button + editable search bar across `LRCLIB`, `NetEase`, `Genius`, and `lyrics.ovh`).
 - **One-Click Self-Updater, Single-Instance Lock, Auto Shortcuts & Zero-Leftover Uninstall**
   - First run automatically creates Desktop & Start Menu shortcuts on Windows; duplicate launches are silently ignored so only one instance remains active; updates verify `SHA-256` against GitHub Releases and auto-launch the new version immediately after patching; and uninstalls cleanly anytime via Windows **Installed Apps**, `sudo apt purge auxhop`, or `--uninstall`.
-- **Connected-Only Bluetooth Battery Rings, Screen Brightness & System Stats**
+- **Connected-Only Bluetooth Battery Rings, Persistent Screen Brightness & DVD Sleep Mode**
   - Shows circular gauges strictly for actively connected Bluetooth headsets (`DEVPKEY_Device_IsConnected` + ContainerId matching on Windows; `org.bluez.Battery1` + UPower on Linux) alongside laptop battery, RAM, CPU, and clock.
-  - **Opt-In Per-Display Screen Brightness (Default OFF in Customize / Settings):** Turn on **Screen Brightness Sliders** to reveal per-screen hardware sliders inside Battery & System for built-in laptop panels (`\\.\LCD` IOCTL + `root\wmi` / `/sys/class/backlight` + `brightnessctl`) and external monitors (`dxva2.dll` DDC/CI + VCP `0x10` / `ddcutil`), with automatic per-display software gamma (`SetDeviceGammaRamp`) / X11 `xrandr` fallback when DDC/CI is unavailable.
+  - **Opt-In Per-Display Screen Brightness (Saved Across Reboots):** Turn on **Screen Brightness Sliders** in Customize / Settings (default OFF) to reveal per-screen hardware sliders inside Power & System for built-in laptop panels (`\\.\LCD` IOCTL + `root\wmi` / `/sys/class/backlight` + `brightnessctl`) and external monitors (`dxva2.dll` DDC/CI + VCP `0x10` / `ddcutil`), with automatic per-display software gamma (`SetDeviceGammaRamp`) / X11 `xrandr` fallback. Both the toggle and per-display brightness percentages persist atomically and restore automatically on startup and display wake.
+  - **Multi-Monitor Bouncing DVD Sleep Screensaver:** Click **DVD Sleep** inside Power & System (or **Sleep Screen (DVD)** in the tray menu) to dim every connected monitor into a cursor-hidden pure-black screensaver with a classic color-changing bouncing DVD emblem while Spotify / YouTube Music keeps playing in the background. Click, press any key, or move the mouse to wake.
 
 ---
 
@@ -41,7 +42,7 @@ If you need a new feature, headset/app quirk fix, or caught a bug anywhere in Au
 
 - **Email:** [deshanfernando67@gmail.com](mailto:deshanfernando67@gmail.com?subject=AuxHop%20Feedback%20%2F%20Bug%20Report)
 - **GitHub Issues:** https://github.com/deshanFdo/auxhop/issues
-- *(Optional for device/battery bugs)* Run `.\AuxHop-1.8.6.exe --diag` (Windows) or `AuxHop --diag` (Linux) and paste the output in your email or issue.
+- *(Optional for device/battery bugs)* Run `.\AuxHop-1.8.7.exe --diag` (Windows) or `AuxHop --diag` (Linux) and paste the output in your email or issue.
 - **Note on Linux Support:** I work exclusively on Windows (`10/11`) and don't have a personal Linux machine to test every distro, PipeWire, or X11/Wayland environment directly. I built the dedicated `.deb` / `.tar.gz` Linux build specifically for Linux users, so if you catch any errors on Linux, please let me know!
 
 ---
@@ -62,7 +63,7 @@ If you need a new feature, headset/app quirk fix, or caught a bug anywhere in Au
 
 ```powershell
 dotnet publish src/AudioSwitch/AudioSwitch.csproj -c Release -r win-x64 -o dist
-.\dist\AuxHop-1.8.6.exe --diag
+.\dist\AuxHop-1.8.7.exe --diag
 ```
 
 ### Ubuntu / Debian Linux (`linux-x64`)
@@ -72,13 +73,13 @@ dotnet publish src/AudioSwitch.Linux/AudioSwitch.Linux.csproj -c Release -r linu
 python3 packaging/linux/build_packages.py
 
 # Install .deb or standalone tarball:
-sudo apt install ./dist-linux/auxhop_1.8.6_amd64.deb
+sudo apt install ./dist-linux/auxhop_1.8.7_amd64.deb
 ```
 
-### Artifact SHA-256 Checksums (`v1.8.6`)
+### Artifact SHA-256 Checksums (`v1.8.7`)
 
 ```text
-62691C5B43DA944ABA0C0D4E2E082847D2951FA4B99F32C353F9BC31F5408085  AuxHop-1.8.6.exe (Windows v1.8.6, 54.1 MB)
-3D21D787CEA23696E92E294C42536D893B2C3949EED1427E257D397BEABC170A  auxhop_1.8.6_amd64.deb (Linux v1.8.6, 36.3 MB)
-ABF9E5ECF59DA6F4FC37015487BF5C7196D8CFACFB2C11FD48CD0359E5C534DF  AuxHop-linux-x64.tar.gz (Linux v1.8.6, 36.3 MB)
+500947E76A92DABDE56B212721397B5D07A64EB765A426C17FFBCB03411174E8  AuxHop-1.8.7.exe (Windows v1.8.7, 54.1 MB)
+52A9DA31EA5D129D41704DDC90E3E9F663FF945312A41B748FCBD2FA60D7A3A8  auxhop_1.8.7_amd64.deb (Linux v1.8.7, 36.3 MB)
+43A5876A89742D49186FAB207C37CAD3C7C985A9A674967340728CB7AEE5DED3  AuxHop-linux-x64.tar.gz (Linux v1.8.7, 36.3 MB)
 ```

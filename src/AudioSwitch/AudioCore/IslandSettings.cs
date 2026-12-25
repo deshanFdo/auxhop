@@ -26,6 +26,7 @@ internal sealed class IslandSettings
         "AudioSwitch");
 
     private static readonly string EncryptedSettingsPath = Path.Combine(SettingsDir, "settings.dat");
+    private static readonly string BackupEncryptedSettingsPath = Path.Combine(SettingsDir, "settings.dat.bak");
     private static readonly string WaveDockEncryptedPath = Path.Combine(WaveDockLegacySettingsDir, "settings.dat");
     private static readonly string LegacyEncryptedPath = Path.Combine(LegacySettingsDir, "settings.dat");
     private static readonly string LegacyPlainPath = Path.Combine(LegacySettingsDir, "settings.json");
@@ -49,6 +50,7 @@ internal sealed class IslandSettings
     public DateTime LastUpdateCheckUtc { get; set; } = DateTime.MinValue;
     public SurfaceTheme Theme { get; set; } = SurfaceTheme.MatteObsidian;
     public AccentPreset Accent { get; set; } = AccentPreset.Vermilion;
+    public Dictionary<string, int> DisplayBrightnessLevels { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     private static readonly JsonSerializerOptions SafeJsonOptions = new()
     {
@@ -63,45 +65,66 @@ internal sealed class IslandSettings
         Converters = { new JsonStringEnumConverter() }
     };
 
+    private void Normalize()
+    {
+        var clean = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        if (DisplayBrightnessLevels != null)
+        {
+            foreach (var kv in DisplayBrightnessLevels)
+            {
+                if (!string.IsNullOrWhiteSpace(kv.Key))
+                {
+                    clean[kv.Key] = Math.Clamp(kv.Value, 0, 100);
+                }
+            }
+        }
+        DisplayBrightnessLevels = clean;
+    }
+
+    private static IslandSettings? TryLoadEncryptedFile(string path)
+    {
+        if (!File.Exists(path)) return null;
+        byte[] protectedBytes = File.ReadAllBytes(path);
+        byte[]? plain = UnprotectBytes(protectedBytes);
+        if (plain == null) return null;
+        var loaded = JsonSerializer.Deserialize<IslandSettings>(plain, SafeJsonOptions);
+        loaded?.Normalize();
+        return loaded;
+    }
+
     public static IslandSettings Load()
     {
         try
         {
-            if (File.Exists(EncryptedSettingsPath))
+            var primary = TryLoadEncryptedFile(EncryptedSettingsPath);
+            if (primary != null) return primary;
+
+            var backup = TryLoadEncryptedFile(BackupEncryptedSettingsPath);
+            if (backup != null)
             {
-                byte[] protectedBytes = File.ReadAllBytes(EncryptedSettingsPath);
-                byte[]? plain = UnprotectBytes(protectedBytes);
-                if (plain != null)
-                {
-                    return JsonSerializer.Deserialize<IslandSettings>(plain, SafeJsonOptions) ?? new IslandSettings();
-                }
+                backup.Save();
+                return backup;
             }
-            else if (File.Exists(WaveDockEncryptedPath))
+
+            var waveDock = TryLoadEncryptedFile(WaveDockEncryptedPath);
+            if (waveDock != null)
             {
-                byte[] protectedBytes = File.ReadAllBytes(WaveDockEncryptedPath);
-                byte[]? plain = UnprotectBytes(protectedBytes);
-                if (plain != null)
-                {
-                    var migrated = JsonSerializer.Deserialize<IslandSettings>(plain, SafeJsonOptions) ?? new IslandSettings();
-                    migrated.Save();
-                    return migrated;
-                }
+                waveDock.Save();
+                return waveDock;
             }
-            else if (File.Exists(LegacyEncryptedPath))
+
+            var legacy = TryLoadEncryptedFile(LegacyEncryptedPath);
+            if (legacy != null)
             {
-                byte[] protectedBytes = File.ReadAllBytes(LegacyEncryptedPath);
-                byte[]? plain = UnprotectBytes(protectedBytes);
-                if (plain != null)
-                {
-                    var migrated = JsonSerializer.Deserialize<IslandSettings>(plain, SafeJsonOptions) ?? new IslandSettings();
-                    migrated.Save();
-                    return migrated;
-                }
+                legacy.Save();
+                return legacy;
             }
-            else if (File.Exists(LegacyPlainPath))
+
+            if (File.Exists(LegacyPlainPath))
             {
                 string json = File.ReadAllText(LegacyPlainPath, Encoding.UTF8);
                 var migrated = JsonSerializer.Deserialize<IslandSettings>(json, SafeJsonOptions) ?? new IslandSettings();
+                migrated.Normalize();
                 migrated.Save();
                 return migrated;
             }
@@ -115,14 +138,22 @@ internal sealed class IslandSettings
 
     public void Save()
     {
+        string tempPath = EncryptedSettingsPath + ".tmp";
         try
         {
+            Normalize();
             Directory.CreateDirectory(SettingsDir);
             byte[] plain = JsonSerializer.SerializeToUtf8Bytes(this, WriteJsonOptions);
             byte[]? protectedBytes = ProtectBytes(plain);
             if (protectedBytes != null)
             {
-                File.WriteAllBytes(EncryptedSettingsPath, protectedBytes);
+                File.WriteAllBytes(tempPath, protectedBytes);
+                if (File.Exists(EncryptedSettingsPath))
+                {
+                    try { File.Copy(EncryptedSettingsPath, BackupEncryptedSettingsPath, overwrite: true); } catch { }
+                }
+                File.Move(tempPath, EncryptedSettingsPath, overwrite: true);
+
                 if (File.Exists(LegacyPlainPath))
                 {
                     try { File.Delete(LegacyPlainPath); } catch { }
@@ -131,7 +162,7 @@ internal sealed class IslandSettings
         }
         catch
         {
-            // Ignore read-only disk errors
+            try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
         }
     }
 
