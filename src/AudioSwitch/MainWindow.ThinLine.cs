@@ -18,6 +18,10 @@ public partial class MainWindow
     private bool _thinLineAudioActive;
     private bool _thinLineIdleBreathing;
     private Storyboard? _thinLineIdleStoryboard;
+    private Color? _cachedHaloColor;
+    private SolidColorBrush? _cachedHaloBrush;
+    private double _lastThinLineScaleX = -1;
+    private double _lastThinLineOpacity = -1;
 
     private void SetThinLineRouteColor(Color color)
     {
@@ -90,8 +94,19 @@ public partial class MainWindow
         if (!_thinLineAudioActive || ThinLineReactiveBeam.Visibility != Visibility.Visible) return;
 
         double clamped = Math.Clamp(smoothedLevel, 0.0, 1.0);
-        ThinLineReactiveScale.ScaleX = AlbumColorExtractor.ComputeReactiveScale(clamped);
-        ThinLineReactiveBeam.Opacity = 0.72 + 0.28 * clamped;
+        double scale = AlbumColorExtractor.ComputeReactiveScale(clamped);
+        if (Math.Abs(scale - _lastThinLineScaleX) >= 0.002)
+        {
+            _lastThinLineScaleX = scale;
+            ThinLineReactiveScale.ScaleX = scale;
+        }
+
+        double opacity = 0.72 + 0.28 * clamped;
+        if (Math.Abs(opacity - _lastThinLineOpacity) >= 0.002)
+        {
+            _lastThinLineOpacity = opacity;
+            ThinLineReactiveBeam.Opacity = opacity;
+        }
     }
 
     private Color ResolveSongColor()
@@ -115,7 +130,14 @@ public partial class MainWindow
         var wingColor = Color.FromArgb(0xE8, beam.R, beam.G, beam.B);
         var trackMid = Color.FromArgb(0x45, beam.R, beam.G, beam.B);
         var halo = Color.FromArgb(0x66, beam.R, beam.G, beam.B);
-        ThinLineHalo.BorderBrush = new SolidColorBrush(halo);
+        if (_cachedHaloBrush == null || _cachedHaloColor != halo)
+        {
+            var haloBrush = new SolidColorBrush(halo);
+            haloBrush.Freeze();
+            _cachedHaloBrush = haloBrush;
+            _cachedHaloColor = halo;
+        }
+        ThinLineHalo.BorderBrush = _cachedHaloBrush;
 
         if (animateColor && SystemParameters.ClientAreaAnimation)
         {

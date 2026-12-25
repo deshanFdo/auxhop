@@ -58,6 +58,24 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _mediaProgressTimer = new();
     private readonly DispatcherTimer _pillVolumeHudTimer = new();
     private readonly DispatcherTimer _brightnessSaveDebounceTimer = new();
+    private readonly DispatcherTimer _focusSyncTimer = new();
+    private static readonly SolidColorBrush PillHitSurfaceBrush = CreateFrozenBrush(Color.FromArgb(0x02, 0, 0, 0));
+    private Color? _cachedHeaderAccent;
+    private SolidColorBrush? _cachedHeaderBrush;
+    private double _lastEqBar1Y = -1;
+    private double _lastEqBar2Y = -1;
+    private double _lastEqBar3Y = -1;
+    private double _lastAuxMeterX = -1;
+    private double _lastBtMeterX = -1;
+    private double _lastMicMeterX = -1;
+    private string _lastMicDbText = string.Empty;
+
+    private static SolidColorBrush CreateFrozenBrush(Color color)
+    {
+        var brush = new SolidColorBrush(color);
+        brush.Freeze();
+        return brush;
+    }
     private bool _hasPendingBrightnessSave;
     private bool _hasRestoredBrightnessOnBoot;
     private NativeTrayIcon? _trayIcon;
@@ -187,13 +205,22 @@ public partial class MainWindow : Window
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetProcessWorkingSetSize(IntPtr hProcess, IntPtr dwMinimumWorkingSetSize, IntPtr dwMaximumWorkingSetSize);
 
-    private void TrimIdleWorkingSet()
+    private void TrimIdleWorkingSet(bool aggressive = false)
     {
         long now = Environment.TickCount64;
-        if (now - _lastWorkingSetTrimTicks < 12_000) return;
+        if (!aggressive && now - _lastWorkingSetTrimTicks < 15_000) return;
         _lastWorkingSetTrimTicks = now;
         try
         {
+            if (aggressive)
+            {
+                System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+                GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+            }
+            else
+            {
+                GC.Collect(2, GCCollectionMode.Optimized, blocking: false);
+            }
             SetProcessWorkingSetSize(GetCurrentProcess(), new IntPtr(-1), new IntPtr(-1));
         }
         catch { }
@@ -321,8 +348,18 @@ public partial class MainWindow : Window
         _router.EndpointVolumeChanged += OnEndpointVolumeChanged;
         _peakSampler.OutputAudioActivityChanged += OnOutputAudioActivityChanged;
 
-        _meterTimer.Interval = TimeSpan.FromMilliseconds(28);
+        _meterTimer.Interval = TimeSpan.FromMilliseconds(33);
         _meterTimer.Tick += MeterTimer_Tick;
+
+        _focusSyncTimer.Interval = TimeSpan.FromMilliseconds(250);
+        _focusSyncTimer.Tick += (_, _) =>
+        {
+            _focusSyncTimer.Stop();
+            if (_settings.HideSpotifyToTray || _musicApp?.HasAnyTrayIcon == true)
+            {
+                _musicApp?.SyncAllStates(_settings.HideSpotifyToTray);
+            }
+        };
 
         _collapseTimer.Interval = TimeSpan.FromMilliseconds(240);
         _collapseTimer.Tick += (_, _) =>
@@ -391,6 +428,20 @@ public partial class MainWindow : Window
             {
                 ExpandIslandFromWake();
                 ShowUpdatedConfirmationPill();
+            }
+            else
+            {
+                _ = Task.Run(async () =>
+                {
+                    await Task.Delay(2200);
+                    _ = Dispatcher.BeginInvoke(() =>
+                    {
+                        if (_state == IslandState.ThinLine)
+                        {
+                            TrimIdleWorkingSet(aggressive: true);
+                        }
+                    });
+                });
             }
         };
 
@@ -496,11 +547,15 @@ public partial class MainWindow : Window
         uint dwEventThread,
         uint dwmsEventTime)
     {
-        // Re-assert HWND_TOPMOST without stealing focus and tuck minimized/background Spotify to hidden tray.
+        // Re-assert HWND_TOPMOST without stealing focus and debounce hidden-tray music app syncing.
         Dispatcher.BeginInvoke(() =>
         {
             EnsureTopmostNoActivate();
-            _musicApp?.SyncAllStates(_settings.HideSpotifyToTray);
+            if (_musicApp != null && (_settings.HideSpotifyToTray || _musicApp.HasAnyTrayIcon))
+            {
+                _focusSyncTimer.Stop();
+                _focusSyncTimer.Start();
+            }
         });
     }
 
@@ -896,7 +951,7 @@ public partial class MainWindow : Window
         IslandShell.Height = curH;
 
         IslandShell.BorderThickness = new Thickness(1);
-        IslandShell.Background = new SolidColorBrush(Color.FromArgb(0x02, 0, 0, 0));
+        IslandShell.Background = PillHitSurfaceBrush;
 
         ThinLineView.Visibility = Visibility.Collapsed;
         ExpandedDeckView.Visibility = Visibility.Collapsed;
@@ -1194,16 +1249,21 @@ public partial class MainWindow : Window
         if (_state == IslandState.CompactPill)
         {
             double level = _smoothedOutLevel;
-            EqBar1.ScaleY = 0.22 + Math.Min(0.78, level * 1.15);
-            EqBar2.ScaleY = 0.28 + Math.Min(0.72, Math.Pow(level, 0.85) * 1.05);
-            EqBar3.ScaleY = 0.20 + Math.Min(0.80, level * 0.92);
+            double s1 = 0.22 + Math.Min(0.78, level * 1.15);
+            double s2 = 0.28 + Math.Min(0.72, Math.Pow(level, 0.85) * 1.05);
+            double s3 = 0.20 + Math.Min(0.80, level * 0.92);
+            if (Math.Abs(s1 - _lastEqBar1Y) >= 0.002) { _lastEqBar1Y = s1; EqBar1.ScaleY = s1; }
+            if (Math.Abs(s2 - _lastEqBar2Y) >= 0.002) { _lastEqBar2Y = s2; EqBar2.ScaleY = s2; }
+            if (Math.Abs(s3 - _lastEqBar3Y) >= 0.002) { _lastEqBar3Y = s3; EqBar3.ScaleY = s3; }
             return;
         }
 
         if (_activeAudioSubTab == AudioSubTab.Outputs)
         {
-            AuxMeterScale.ScaleX = (_auxEndpoint is { IsActive: true, IsDefaultPlayback: true, IsMuted: false }) ? _smoothedOutLevel : 0.0;
-            BtMeterScale.ScaleX = (_selectedBtEndpoint is { IsActive: true, IsDefaultPlayback: true, IsMuted: false }) ? _smoothedOutLevel : 0.0;
+            double auxScale = (_auxEndpoint is { IsActive: true, IsDefaultPlayback: true, IsMuted: false }) ? _smoothedOutLevel : 0.0;
+            double btScale = (_selectedBtEndpoint is { IsActive: true, IsDefaultPlayback: true, IsMuted: false }) ? _smoothedOutLevel : 0.0;
+            if (Math.Abs(auxScale - _lastAuxMeterX) >= 0.002) { _lastAuxMeterX = auxScale; AuxMeterScale.ScaleX = auxScale; }
+            if (Math.Abs(btScale - _lastBtMeterX) >= 0.002) { _lastBtMeterX = btScale; BtMeterScale.ScaleX = btScale; }
         }
     }
 
@@ -1219,12 +1279,21 @@ public partial class MainWindow : Window
             var activeMic = GetActiveCaptureEndpoint();
             double targetMic = _peakSampler.LatestMicPeak;
             _smoothedActiveMic = SmoothLevel(_smoothedActiveMic, targetMic);
-            ActiveMicMeterScale.ScaleX = _smoothedActiveMic;
-            ActiveMicDbLabel.Text = activeMic == null
+            if (Math.Abs(_smoothedActiveMic - _lastMicMeterX) >= 0.002)
+            {
+                _lastMicMeterX = _smoothedActiveMic;
+                ActiveMicMeterScale.ScaleX = _smoothedActiveMic;
+            }
+            string micText = activeMic == null
                 ? "None"
                 : activeMic.IsMuted
                     ? "Muted"
                     : $"{(int)Math.Round(_smoothedActiveMic * 100)}%";
+            if (!string.Equals(micText, _lastMicDbText, StringComparison.Ordinal))
+            {
+                _lastMicDbText = micText;
+                ActiveMicDbLabel.Text = micText;
+            }
             return;
         }
 
@@ -2521,7 +2590,12 @@ public partial class MainWindow : Window
         if (System.Windows.Application.Current.TryFindResource(iconKey) is Geometry geo)
         {
             HeaderIconPath.Data = geo;
-            HeaderIconPath.Fill = new SolidColorBrush(accent);
+            if (_cachedHeaderBrush == null || _cachedHeaderAccent != accent)
+            {
+                _cachedHeaderBrush = CreateFrozenBrush(accent);
+                _cachedHeaderAccent = accent;
+            }
+            HeaderIconPath.Fill = _cachedHeaderBrush;
         }
         var p = ThemeManager.Current;
         HeaderIconCircle.Background = p.ElevatedBrush;

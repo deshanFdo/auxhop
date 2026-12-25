@@ -8,6 +8,9 @@ namespace AudioSwitch.AudioCore;
 internal static class AlbumColorExtractor
 {
     private const int HueBuckets = 24;
+    private static readonly object CacheLock = new();
+    private static WeakReference<BitmapSource>? _cachedSource;
+    private static Color? _cachedColor;
 
     /// <summary>Maps an output peak level [0..1] to center-outward horizontal beam scale [0.18..1.0].</summary>
     public static double ComputeReactiveScale(double level)
@@ -20,9 +23,30 @@ internal static class AlbumColorExtractor
     {
         if (source == null) return null;
 
+        lock (CacheLock)
+        {
+            if (_cachedSource != null && _cachedSource.TryGetTarget(out var prev) && ReferenceEquals(prev, source))
+            {
+                return _cachedColor;
+            }
+        }
+
+        Color? extracted = ExtractCore(source);
+        lock (CacheLock)
+        {
+            _cachedSource = new WeakReference<BitmapSource>(source);
+            _cachedColor = extracted;
+        }
+        return extracted;
+    }
+
+    private static Color? ExtractCore(BitmapSource source)
+    {
         try
         {
-            var converted = new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0);
+            var converted = source.Format == PixelFormats.Bgra32
+                ? source
+                : new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0);
             int w = converted.PixelWidth;
             int h = converted.PixelHeight;
             if (w <= 0 || h <= 0) return null;
@@ -31,10 +55,10 @@ internal static class AlbumColorExtractor
             var pixels = new byte[stride * h];
             converted.CopyPixels(pixels, stride, 0);
 
-            var weight = new double[HueBuckets];
-            var sumR = new double[HueBuckets];
-            var sumG = new double[HueBuckets];
-            var sumB = new double[HueBuckets];
+            Span<double> weight = stackalloc double[HueBuckets];
+            Span<double> sumR = stackalloc double[HueBuckets];
+            Span<double> sumG = stackalloc double[HueBuckets];
+            Span<double> sumB = stackalloc double[HueBuckets];
 
             for (int y = 0; y < h; y += 2)
             {

@@ -13,6 +13,11 @@ public partial class MainWindow : Window
     private enum IslandPage { Audio = 0, Media = 1, Battery = 2 }
     private enum AudioSubTab { Outputs = 0, Mics = 1, Apps = 2 }
 
+    private static readonly IBrush AnchorActiveBg = new SolidColorBrush(Color.Parse("#382563EB")).ToImmutable();
+    private static readonly IBrush AnchorActiveBorder = new SolidColorBrush(Color.Parse("#8860A5FA")).ToImmutable();
+    private static readonly IBrush AnchorIdleBg = new SolidColorBrush(Color.Parse("#241F2937")).ToImmutable();
+    private static readonly IBrush AnchorIdleBorder = new SolidColorBrush(Color.Parse("#26FFFFFF")).ToImmutable();
+
     private sealed record SinkChoice(string Name, string Label)
     {
         public override string ToString() => Label;
@@ -195,7 +200,7 @@ public partial class MainWindow : Window
             _isUpdatingUi = false;
 
             var ver = typeof(MainWindow).Assembly.GetName().Version;
-            string verLabel = ver is { Major: > 0 } ? $"{ver.Major}.{ver.Minor}.{Math.Max(0, ver.Build)}" : "1.8.8";
+            string verLabel = ver is { Major: > 0 } ? $"{ver.Major}.{ver.Minor}.{Math.Max(0, ver.Build)}" : "1.8.9";
             StatusBanner.Text = $"AuxHop Linux v{verLabel}";
 
             if (_settings.ShowScreenBrightness)
@@ -360,15 +365,10 @@ public partial class MainWindow : Window
             _ => "Top Center"
         };
 
-        IBrush activeBg = new SolidColorBrush(Color.Parse("#382563EB"));
-        IBrush activeBorder = new SolidColorBrush(Color.Parse("#8860A5FA"));
-        IBrush idleBg = new SolidColorBrush(Color.Parse("#241F2937"));
-        IBrush idleBorder = new SolidColorBrush(Color.Parse("#26FFFFFF"));
-
         void StyleBtn(Button btn, bool active)
         {
-            btn.Background = active ? activeBg : idleBg;
-            btn.BorderBrush = active ? activeBorder : idleBorder;
+            btn.Background = active ? AnchorActiveBg : AnchorIdleBg;
+            btn.BorderBrush = active ? AnchorActiveBorder : AnchorIdleBorder;
         }
 
         StyleBtn(AnchorTopCenterBtn, current == LinuxDockAnchor.TopCenter);
