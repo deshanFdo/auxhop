@@ -143,23 +143,51 @@ internal sealed class AppAudioRouterService : IDisposable
             Marshal.ReleaseComObject(enumerator);
         }
 
+        // Single process snapshot avoids 20+ redundant SystemProcessInformation kernel queries per refresh.
+        var pidsByName = new Dictionary<string, List<int>>(StringComparer.OrdinalIgnoreCase);
+        Process[] snapshot = [];
+        try
+        {
+            snapshot = Process.GetProcesses();
+            foreach (var p in snapshot)
+            {
+                try
+                {
+                    int pid = p.Id;
+                    if (pid <= 0 || pid == selfPid) continue;
+                    string procName = p.ProcessName;
+                    if (!pidsByName.TryGetValue(procName, out var list))
+                    {
+                        list = new List<int>(2);
+                        pidsByName[procName] = list;
+                    }
+                    list.Add(pid);
+                }
+                catch
+                {
+                    // Ignore transient process exits
+                }
+            }
+        }
+        catch
+        {
+            // Ignore snapshot enumeration failure
+        }
+        finally
+        {
+            foreach (var p in snapshot)
+            {
+                try { p.Dispose(); } catch { }
+            }
+        }
+
         // Include running media/call apps even if currently paused without an active audio stream.
         foreach (string known in KnownCallProcesses.Concat(KnownMediaProcesses))
         {
             if (grouped.ContainsKey(known)) continue;
-            try
+            if (pidsByName.TryGetValue(known, out var matches) && matches.Count > 0)
             {
-                var procs = Process.GetProcessesByName(known);
-                if (procs.Length > 0)
-                {
-                    using var first = procs[0];
-                    grouped[known] = new AppBucket(known, PrettyAppName(first, known));
-                }
-                foreach (var p in procs) p.Dispose();
-            }
-            catch
-            {
-                // Ignore transient query failures
+                grouped[known] = new AppBucket(known, PrettyAppName(null, known));
             }
         }
 
@@ -169,26 +197,12 @@ internal sealed class AppAudioRouterService : IDisposable
         foreach (var bucket in grouped.Values)
         {
             var allPids = new HashSet<uint>(bucket.ProcessIds);
-            try
+            if (pidsByName.TryGetValue(bucket.ProcessName, out var sameNamed))
             {
-                foreach (var p in Process.GetProcessesByName(bucket.ProcessName))
+                foreach (int pid in sameNamed)
                 {
-                    try
-                    {
-                        if (p.Id > 0 && p.Id != selfPid)
-                        {
-                            allPids.Add((uint)p.Id);
-                        }
-                    }
-                    finally
-                    {
-                        p.Dispose();
-                    }
+                    allPids.Add((uint)pid);
                 }
-            }
-            catch
-            {
-                // Best-effort PID expansion
             }
 
             string? persistedRender = QueryPersistedForAnyPid(allPids, EDataFlow.Render);
@@ -703,7 +717,7 @@ internal sealed class AppAudioRouterService : IDisposable
         }
     }
 
-    private static string PrettyAppName(Process proc, string procName)
+    private static string PrettyAppName(Process? proc, string procName)
     {
         return procName.ToLowerInvariant() switch
         {
@@ -717,13 +731,14 @@ internal sealed class AppAudioRouterService : IDisposable
             "opera" => "Opera",
             "ms-teams" or "teams" => "Microsoft Teams",
             "zoom" => "Zoom",
+            "skype" => "Skype",
             "obs64" => "OBS Studio",
             "vlc" => "VLC",
             "foobar2000" => "foobar2000",
             "musicbee" => "MusicBee",
             "tidal" => "TIDAL",
             "itunes" => "Apple Music / iTunes",
-            _ => ReadFriendlyFileDescription(proc, procName)
+            _ => proc != null ? ReadFriendlyFileDescription(proc, procName) : procName
         };
     }
 

@@ -77,6 +77,10 @@ internal sealed class MediaPlayerService : IDisposable
     private long _seekHoldUntilTicks;
     private bool _preferYouTubeMusic;
     private bool _disposed;
+    private string _lastThumbKey = string.Empty;
+    private int _lastThumbLength;
+    private uint _lastThumbHash;
+    private BitmapImage? _lastThumbImage;
 
     /// <summary>Optional delegate telling us whether a dedicated YouTube Music window/app is open.</summary>
     public Func<bool>? IsYouTubeMusicRunningCheck { get; set; }
@@ -740,6 +744,10 @@ internal sealed class MediaPlayerService : IDisposable
 
             if (string.IsNullOrWhiteSpace(title) && string.IsNullOrWhiteSpace(artist))
             {
+                _lastThumbKey = string.Empty;
+                _lastThumbLength = 0;
+                _lastThumbHash = 0;
+                _lastThumbImage = null;
                 Current = new MediaSessionSnapshot(false, string.Empty, string.Empty, source, isPlaying, null, TimeSpan.Zero, TimeSpan.Zero, DateTimeOffset.MinValue, 1.0);
                 MediaUpdated?.Invoke(Current);
                 return;
@@ -748,22 +756,45 @@ internal sealed class MediaPlayerService : IDisposable
             BitmapImage? thumb = null;
             if (props?.ThumbnailBytes is { Length: > 0 } thumbBytes)
             {
-                try
+                string thumbKey = $"{source}|{title}|{artist}";
+                uint thumbHash = ComputeBytesHash(thumbBytes);
+                if (_lastThumbImage != null
+                    && _lastThumbLength == thumbBytes.Length
+                    && _lastThumbHash == thumbHash
+                    && string.Equals(_lastThumbKey, thumbKey, StringComparison.Ordinal))
                 {
-                    using var ms = new MemoryStream(thumbBytes, writable: false);
-                    var bmp = new BitmapImage();
-                    bmp.BeginInit();
-                    bmp.CacheOption = BitmapCacheOption.OnLoad;
-                    bmp.DecodePixelWidth = 96;
-                    bmp.StreamSource = ms;
-                    bmp.EndInit();
-                    bmp.Freeze();
-                    thumb = bmp;
+                    thumb = _lastThumbImage;
                 }
-                catch
+                else
                 {
-                    // Ignore malformed thumbnails
+                    try
+                    {
+                        using var ms = new MemoryStream(thumbBytes, writable: false);
+                        var bmp = new BitmapImage();
+                        bmp.BeginInit();
+                        bmp.CacheOption = BitmapCacheOption.OnLoad;
+                        bmp.DecodePixelWidth = 64;
+                        bmp.StreamSource = ms;
+                        bmp.EndInit();
+                        bmp.Freeze();
+                        thumb = bmp;
+                        _lastThumbKey = thumbKey;
+                        _lastThumbLength = thumbBytes.Length;
+                        _lastThumbHash = thumbHash;
+                        _lastThumbImage = bmp;
+                    }
+                    catch
+                    {
+                        // Ignore malformed thumbnails
+                    }
                 }
+            }
+            else
+            {
+                _lastThumbKey = string.Empty;
+                _lastThumbLength = 0;
+                _lastThumbHash = 0;
+                _lastThumbImage = null;
             }
 
             Current = new MediaSessionSnapshot(true, title, artist, source, isPlaying, thumb, relPos, duration, lastUpdated, rate, album);
@@ -772,6 +803,21 @@ internal sealed class MediaPlayerService : IDisposable
         catch
         {
             // Session closed mid-read
+        }
+    }
+
+    private static uint ComputeBytesHash(byte[] data)
+    {
+        unchecked
+        {
+            uint hash = 2166136261u;
+            int step = data.Length > 8192 ? data.Length / 4096 : 1;
+            for (int i = 0; i < data.Length; i += step)
+            {
+                hash = (hash ^ data[i]) * 16777619u;
+            }
+            hash = (hash ^ (uint)data.Length) * 16777619u;
+            return hash;
         }
     }
 

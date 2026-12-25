@@ -250,19 +250,40 @@ internal sealed class MusicAppControllerService : IDisposable
         }
     }
 
+    public bool HasAnyTrayIcon
+    {
+        get
+        {
+            foreach (var slot in _slots.Values)
+            {
+                if (slot.TrayIcon != null) return true;
+            }
+            return false;
+        }
+    }
+
     public bool IsAppRunning(MusicAppKind kind)
+    {
+        var pidMap = BuildProcessPidSnapshot();
+        return IsAppRunning(kind, pidMap);
+    }
+
+    private bool IsAppRunning(MusicAppKind kind, Dictionary<string, List<int>> pidMap)
     {
         if (kind == MusicAppKind.Spotify)
         {
-            return HasNamedProcess("Spotify");
+            return pidMap.TryGetValue("Spotify", out var spotifyPids) && spotifyPids.Count > 0;
         }
 
-        if (DedicatedYtMusicProcesses.Any(HasNamedProcess))
+        foreach (string procName in DedicatedYtMusicProcesses)
         {
-            return true;
+            if (pidMap.TryGetValue(procName, out var pids) && pids.Count > 0)
+            {
+                return true;
+            }
         }
 
-        return FindMainWindows(MusicAppKind.YouTubeMusic).Count > 0;
+        return FindMainWindows(MusicAppKind.YouTubeMusic, pidMap).Count > 0;
     }
 
     public bool IsAnyWindowVisible(MusicAppKind kind)
@@ -497,13 +518,16 @@ internal sealed class MusicAppControllerService : IDisposable
     public void SyncAllStates(bool hideToTray)
     {
         if (_disposed) return;
-        SyncSlotState(_slots[MusicAppKind.Spotify], hideToTray);
-        SyncSlotState(_slots[MusicAppKind.YouTubeMusic], hideToTray);
+        if (!hideToTray && !HasAnyTrayIcon) return;
+
+        var pidMap = BuildProcessPidSnapshot();
+        SyncSlotState(_slots[MusicAppKind.Spotify], hideToTray, pidMap);
+        SyncSlotState(_slots[MusicAppKind.YouTubeMusic], hideToTray, pidMap);
     }
 
-    private void SyncSlotState(AppSlot slot, bool hideToTray)
+    private void SyncSlotState(AppSlot slot, bool hideToTray, Dictionary<string, List<int>> pidMap)
     {
-        if (!IsAppRunning(slot.Kind))
+        if (!IsAppRunning(slot.Kind, pidMap))
         {
             slot.UserRequestedVisible = false;
             slot.KnownHwnds.Clear();
@@ -519,7 +543,7 @@ internal sealed class MusicAppControllerService : IDisposable
 
         EnsureTrayIconVisible(slot);
 
-        var windows = FindMainWindows(slot.Kind);
+        var windows = FindMainWindows(slot.Kind, pidMap);
         if (windows.Count == 0) return;
 
         IntPtr fg = GetForegroundWindow();
@@ -1075,7 +1099,7 @@ internal sealed class MusicAppControllerService : IDisposable
         }
     }
 
-    private List<IntPtr> FindMainWindows(MusicAppKind kind)
+    private List<IntPtr> FindMainWindows(MusicAppKind kind, Dictionary<string, List<int>>? pidMap = null)
     {
         var slot = _slots[kind];
         var result = new List<IntPtr>();
@@ -1087,10 +1111,12 @@ internal sealed class MusicAppControllerService : IDisposable
             if (seen.Add(h)) result.Add(h);
         }
 
+        pidMap ??= BuildProcessPidSnapshot();
+
         if (kind == MusicAppKind.Spotify)
         {
-            var pids = CollectProcessIds("Spotify");
-            if (pids.Count == 0) return result;
+            if (!pidMap.TryGetValue("Spotify", out var pidList) || pidList.Count == 0) return result;
+            var pids = new HashSet<int>(pidList);
 
             EnumWindows((hwnd, _) =>
             {
@@ -1114,13 +1140,19 @@ internal sealed class MusicAppControllerService : IDisposable
             var dedicatedPids = new HashSet<int>();
             foreach (string name in DedicatedYtMusicProcesses)
             {
-                dedicatedPids.UnionWith(CollectProcessIds(name));
+                if (pidMap.TryGetValue(name, out var list))
+                {
+                    foreach (int pid in list) dedicatedPids.Add(pid);
+                }
             }
 
             var browserPids = new HashSet<int>();
             foreach (string name in ChromiumBrowserProcesses)
             {
-                browserPids.UnionWith(CollectProcessIds(name));
+                if (pidMap.TryGetValue(name, out var list))
+                {
+                    foreach (int pid in list) browserPids.Add(pid);
+                }
             }
 
             if (dedicatedPids.Count == 0 && browserPids.Count == 0) return result;
@@ -1167,6 +1199,39 @@ internal sealed class MusicAppControllerService : IDisposable
         return result;
     }
 
+    private static Dictionary<string, List<int>> BuildProcessPidSnapshot()
+    {
+        var map = new Dictionary<string, List<int>>(StringComparer.OrdinalIgnoreCase);
+        Process[] all = [];
+        try
+        {
+            all = Process.GetProcesses();
+            foreach (var p in all)
+            {
+                try
+                {
+                    string name = p.ProcessName;
+                    if (!map.TryGetValue(name, out var list))
+                    {
+                        list = new List<int>(2);
+                        map[name] = list;
+                    }
+                    list.Add(p.Id);
+                }
+                catch { }
+            }
+        }
+        catch { }
+        finally
+        {
+            foreach (var p in all)
+            {
+                try { p.Dispose(); } catch { }
+            }
+        }
+        return map;
+    }
+
     private static bool HasNamedProcess(string name)
     {
         try
@@ -1180,21 +1245,6 @@ internal sealed class MusicAppControllerService : IDisposable
         {
             return false;
         }
-    }
-
-    private static HashSet<int> CollectProcessIds(string name)
-    {
-        var pids = new HashSet<int>();
-        try
-        {
-            foreach (var p in Process.GetProcessesByName(name))
-            {
-                pids.Add(p.Id);
-                p.Dispose();
-            }
-        }
-        catch { }
-        return pids;
     }
 
     private static void KillProcessesByName(string name)
