@@ -1,18 +1,13 @@
 using System.IO;
 using System.Runtime.InteropServices;
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
-using System.Windows.Interop;
-using System.Windows.Media;
-using System.Windows.Media.Imaging;
+using AudioSwitch.NativeUi;
 
 namespace AudioSwitch.AudioCore;
 
 internal sealed record TrayMenuEntry(string Text, Action OnClick);
 
 /// <summary>
-/// Lightweight Win32 Shell_NotifyIconW + WPF ContextMenu tray host (zero System.Windows.Forms / System.Drawing dependency).
+/// Pure Win32 Shell_NotifyIconW + NativePopupMenuWindow tray host (zero WPF, zero System.Windows.Forms dependency).
 /// </summary>
 internal sealed class NativeTrayIcon : IDisposable
 {
@@ -38,14 +33,18 @@ internal sealed class NativeTrayIcon : IDisposable
 
     private static uint _nextId = 1;
     private static readonly uint TaskbarCreatedMsg = RegisterWindowMessage("TaskbarCreated");
+    private static string? _trayClassName;
+    private static Win32AppLoop.WndProcDelegate? _staticProc;
+    private static readonly Dictionary<IntPtr, NativeTrayIcon> ActiveHosts = new();
 
     private readonly uint _id;
-    private readonly HwndSource _hwndSource;
+    private readonly IntPtr _hwnd;
     private readonly IntPtr _hIcon;
     private readonly bool _ownsIcon;
     private string _tooltip;
     private readonly IReadOnlyList<TrayMenuEntry?> _entries;
     private readonly Action? _onLeftClick;
+    private NativePopupMenuWindow? _popup;
     private bool _visible;
     private bool _added;
     private bool _disposed;
@@ -64,16 +63,21 @@ internal sealed class NativeTrayIcon : IDisposable
         _entries = menuEntries;
         _onLeftClick = onLeftClick;
 
-        var parameters = new HwndSourceParameters($"AuxHop_Tray_{_id}")
+        EnsureClassRegistered();
+        _hwnd = Win32AppLoop.CreateWindowExW(
+            0,
+            _trayClassName!,
+            $"AuxHop_Tray_{_id}",
+            0,
+            0, 0, 0, 0,
+            IntPtr.Zero,
+            IntPtr.Zero,
+            Win32AppLoop.GetModuleHandleW(null),
+            IntPtr.Zero);
+        if (_hwnd != IntPtr.Zero)
         {
-            Width = 0,
-            Height = 0,
-            PositionX = 0,
-            PositionY = 0,
-            WindowStyle = 0
-        };
-        _hwndSource = new HwndSource(parameters);
-        _hwndSource.AddHook(WndProc);
+            ActiveHosts[_hwnd] = this;
+        }
     }
 
     public bool Visible
@@ -116,11 +120,11 @@ internal sealed class NativeTrayIcon : IDisposable
 
     private void AddOrModifyIcon(uint command)
     {
-        if (_hwndSource.Handle == IntPtr.Zero) return;
+        if (_hwnd == IntPtr.Zero) return;
         var data = new NotifyIconData
         {
             cbSize = (uint)Marshal.SizeOf<NotifyIconData>(),
-            hWnd = _hwndSource.Handle,
+            hWnd = _hwnd,
             uID = _id,
             uFlags = NifMessage | NifIcon | NifTip,
             uCallbackMessage = WmTrayCallback,
@@ -134,11 +138,11 @@ internal sealed class NativeTrayIcon : IDisposable
 
     private void RemoveIcon()
     {
-        if (_hwndSource.Handle == IntPtr.Zero) return;
+        if (_hwnd == IntPtr.Zero) return;
         var data = new NotifyIconData
         {
             cbSize = (uint)Marshal.SizeOf<NotifyIconData>(),
-            hWnd = _hwndSource.Handle,
+            hWnd = _hwnd,
             uID = _id,
             szTip = string.Empty,
             szInfo = string.Empty,
@@ -147,11 +151,11 @@ internal sealed class NativeTrayIcon : IDisposable
         Shell_NotifyIconW(NimDelete, ref data);
     }
 
-    private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    private IntPtr InstanceWndProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
     {
-        if (_disposed) return IntPtr.Zero;
+        if (_disposed) return Win32AppLoop.DefWindowProcW(hwnd, msg, wParam, lParam);
 
-        if (TaskbarCreatedMsg != 0 && (uint)msg == TaskbarCreatedMsg && _visible)
+        if (TaskbarCreatedMsg != 0 && msg == TaskbarCreatedMsg && _visible)
         {
             AddOrModifyIcon(NimAdd);
             _added = true;
@@ -164,117 +168,32 @@ internal sealed class NativeTrayIcon : IDisposable
             if (code == WmLButtonUp)
             {
                 _onLeftClick?.Invoke();
-                handled = true;
+                return IntPtr.Zero;
             }
-            else if (code == WmRButtonUp || code == WmContextMenu)
+            if (code == WmRButtonUp || code == WmContextMenu)
             {
                 ShowThemedContextMenu();
-                handled = true;
+                return IntPtr.Zero;
             }
         }
 
-        return IntPtr.Zero;
+        return Win32AppLoop.DefWindowProcW(hwnd, msg, wParam, lParam);
     }
 
     private void ShowThemedContextMenu()
     {
-        var palette = ThemeManager.Current;
-        var menu = BuildStyledContextMenu(palette, _entries);
-        SetForegroundWindow(_hwndSource.Handle);
-        menu.IsOpen = true;
-        PostMessage(_hwndSource.Handle, WmNull, IntPtr.Zero, IntPtr.Zero);
-    }
+        _popup ??= new NativePopupMenuWindow();
+        GetCursorPos(out var pt);
 
-    private static ContextMenu BuildStyledContextMenu(ThemePalette p, IReadOnlyList<TrayMenuEntry?> entries)
-    {
-        var menuStyle = new Style(typeof(ContextMenu));
-        menuStyle.Setters.Add(new Setter(Control.BackgroundProperty, p.DeepWellBrush));
-        menuStyle.Setters.Add(new Setter(Control.BorderBrushProperty, p.ChassisBorderBrush));
-        menuStyle.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(1)));
-        menuStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(3, 4, 3, 4)));
-
-        var rootBorderFactory = new FrameworkElementFactory(typeof(Border));
-        rootBorderFactory.SetValue(Border.BackgroundProperty, p.DeepWellBrush);
-        rootBorderFactory.SetValue(Border.BorderBrushProperty, p.ChassisBorderBrush);
-        rootBorderFactory.SetValue(Border.BorderThicknessProperty, new Thickness(1));
-        rootBorderFactory.SetValue(Border.CornerRadiusProperty, new CornerRadius(6));
-        rootBorderFactory.SetValue(Border.PaddingProperty, new Thickness(3, 4, 3, 4));
-        var itemsPresenter = new FrameworkElementFactory(typeof(ItemsPresenter));
-        rootBorderFactory.AppendChild(itemsPresenter);
-        menuStyle.Setters.Add(new Setter(Control.TemplateProperty, new ControlTemplate(typeof(ContextMenu))
+        var items = new List<PopupMenuItem?>(_entries.Count);
+        foreach (var e in _entries)
         {
-            VisualTree = rootBorderFactory
-        }));
-
-        var itemStyle = BuildMenuItemStyle(p);
-        var sepStyle = BuildSeparatorStyle(p);
-
-        var menu = new ContextMenu
-        {
-            Style = menuStyle,
-            Placement = PlacementMode.MousePoint,
-            HasDropShadow = true
-        };
-
-        foreach (var entry in entries)
-        {
-            if (entry == null)
-            {
-                menu.Items.Add(new Separator { Style = sepStyle });
-                continue;
-            }
-
-            var item = new MenuItem
-            {
-                Header = entry.Text,
-                Style = itemStyle
-            };
-            var callback = entry.OnClick;
-            item.Click += (_, _) => callback();
-            menu.Items.Add(item);
+            items.Add(e == null ? null : new PopupMenuItem(e.Text, e.OnClick));
         }
 
-        return menu;
-    }
-
-    private static Style BuildMenuItemStyle(ThemePalette p)
-    {
-        var style = new Style(typeof(MenuItem));
-        style.Setters.Add(new Setter(Control.ForegroundProperty, p.TextPrimaryBrush));
-        style.Setters.Add(new Setter(Control.FontSizeProperty, 12.0));
-        style.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(10, 5, 14, 5)));
-
-        var border = new FrameworkElementFactory(typeof(Border), "ItemBd");
-        border.SetValue(Border.BackgroundProperty, Brushes.Transparent);
-        border.SetValue(Border.BorderBrushProperty, Brushes.Transparent);
-        border.SetValue(Border.BorderThicknessProperty, new Thickness(1));
-        border.SetValue(Border.CornerRadiusProperty, new CornerRadius(4));
-        border.SetValue(Border.PaddingProperty, new Thickness(10, 5, 14, 5));
-
-        var content = new FrameworkElementFactory(typeof(ContentPresenter));
-        content.SetValue(ContentPresenter.ContentSourceProperty, "Header");
-        content.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
-        border.AppendChild(content);
-
-        var tpl = new ControlTemplate(typeof(MenuItem)) { VisualTree = border };
-        var hoverTrigger = new Trigger { Property = MenuItem.IsHighlightedProperty, Value = true };
-        hoverTrigger.Setters.Add(new Setter(Border.BackgroundProperty, p.ControlHoverBrush, "ItemBd"));
-        hoverTrigger.Setters.Add(new Setter(Border.BorderBrushProperty, p.AccentBrush, "ItemBd"));
-        tpl.Triggers.Add(hoverTrigger);
-
-        style.Setters.Add(new Setter(Control.TemplateProperty, tpl));
-        return style;
-    }
-
-    private static Style BuildSeparatorStyle(ThemePalette p)
-    {
-        var style = new Style(typeof(Separator));
-        var line = new FrameworkElementFactory(typeof(Border));
-        line.SetValue(FrameworkElement.HeightProperty, 1.0);
-        line.SetValue(FrameworkElement.MarginProperty, new Thickness(6, 3, 6, 3));
-        line.SetValue(Border.BackgroundProperty, p.DividerBrush);
-        style.Setters.Add(new Setter(Control.TemplateProperty, new ControlTemplate(typeof(Separator)) { VisualTree = line }));
-        return style;
+        SetForegroundWindow(_hwnd);
+        _popup.Show(pt.X, pt.Y, items, minWidth: 196);
+        PostMessage(_hwnd, WmNull, IntPtr.Zero, IntPtr.Zero);
     }
 
     /// <summary>Loads the best matching icon frame from a .ico stream as a Win32 HICON.</summary>
@@ -327,72 +246,6 @@ internal sealed class NativeTrayIcon : IDisposable
         }
     }
 
-    /// <summary>Renders a WPF DrawingVisual directly into a 32-bit transparent Win32 HICON (replaces System.Drawing.Bitmap.GetHicon).</summary>
-    public static IntPtr CreateIconFromVisual(DrawingVisual visual, int width, int height)
-    {
-        var rtb = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
-        rtb.Render(visual);
-        int stride = width * 4;
-        byte[] pixels = new byte[stride * height];
-        rtb.CopyPixels(pixels, stride, 0);
-
-        IntPtr hColor = IntPtr.Zero;
-        IntPtr hMask = IntPtr.Zero;
-        try
-        {
-            var bmi = new BitmapInfoHeader
-            {
-                biSize = (uint)Marshal.SizeOf<BitmapInfoHeader>(),
-                biWidth = width,
-                biHeight = -height, // Top-down DIB matching WPF pixel row order
-                biPlanes = 1,
-                biBitCount = 32,
-                biCompression = 0 // BI_RGB
-            };
-
-            IntPtr hdc = GetDC(IntPtr.Zero);
-            try
-            {
-                hColor = CreateDIBSection(hdc, ref bmi, 0, out IntPtr bits, IntPtr.Zero, 0);
-                if (hColor == IntPtr.Zero || bits == IntPtr.Zero) return IntPtr.Zero;
-                Marshal.Copy(pixels, 0, bits, pixels.Length);
-            }
-            finally
-            {
-                if (hdc != IntPtr.Zero) ReleaseDC(IntPtr.Zero, hdc);
-            }
-
-            byte[] maskBytes = new byte[((width + 15) / 16) * 2 * height];
-            IntPtr maskPtr = Marshal.AllocHGlobal(maskBytes.Length);
-            try
-            {
-                Marshal.Copy(maskBytes, 0, maskPtr, maskBytes.Length);
-                hMask = CreateBitmap(width, height, 1, 1, maskPtr);
-            }
-            finally
-            {
-                Marshal.FreeHGlobal(maskPtr);
-            }
-
-            if (hMask == IntPtr.Zero) return IntPtr.Zero;
-
-            var ii = new IconInfo
-            {
-                fIcon = true,
-                xHotspot = 0,
-                yHotspot = 0,
-                hbmMask = hMask,
-                hbmColor = hColor
-            };
-            return CreateIconIndirect(ref ii);
-        }
-        finally
-        {
-            if (hColor != IntPtr.Zero) DeleteObject(hColor);
-            if (hMask != IntPtr.Zero) DeleteObject(hMask);
-        }
-    }
-
     public static void DestroyNativeIcon(IntPtr hIcon)
     {
         if (hIcon != IntPtr.Zero)
@@ -404,10 +257,36 @@ internal sealed class NativeTrayIcon : IDisposable
     private static IntPtr LoadDefaultAppIcon() =>
         LoadImageW(IntPtr.Zero, new IntPtr(IdiApplication), ImageIcon, 0, 0, LrShared);
 
+    private static void EnsureClassRegistered()
+    {
+        if (_trayClassName != null) return;
+        _trayClassName = "AuxHop_TrayHost_" + Environment.ProcessId;
+        _staticProc = StaticWndProc;
+        var wc = new Win32AppLoop.WndClassEx
+        {
+            cbSize = (uint)Marshal.SizeOf<Win32AppLoop.WndClassEx>(),
+            lpfnWndProc = Marshal.GetFunctionPointerForDelegate(_staticProc),
+            hInstance = Win32AppLoop.GetModuleHandleW(null),
+            lpszClassName = _trayClassName
+        };
+        Win32AppLoop.RegisterClassExW(ref wc);
+    }
+
+    private static IntPtr StaticWndProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
+    {
+        if (ActiveHosts.TryGetValue(hwnd, out var self))
+        {
+            return self.InstanceWndProc(hwnd, msg, wParam, lParam);
+        }
+        return Win32AppLoop.DefWindowProcW(hwnd, msg, wParam, lParam);
+    }
+
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
+
+        try { _popup?.Dispose(); _popup = null; } catch { }
 
         try
         {
@@ -419,12 +298,11 @@ internal sealed class NativeTrayIcon : IDisposable
         }
         catch { }
 
-        try
+        if (_hwnd != IntPtr.Zero)
         {
-            _hwndSource.RemoveHook(WndProc);
-            _hwndSource.Dispose();
+            ActiveHosts.Remove(_hwnd);
+            DestroyWindow(_hwnd);
         }
-        catch { }
 
         if (_ownsIcon && _hIcon != IntPtr.Zero)
         {
@@ -455,33 +333,6 @@ internal sealed class NativeTrayIcon : IDisposable
         public IntPtr hBalloonIcon;
     }
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct BitmapInfoHeader
-    {
-        public uint biSize;
-        public int biWidth;
-        public int biHeight;
-        public ushort biPlanes;
-        public ushort biBitCount;
-        public uint biCompression;
-        public uint biSizeImage;
-        public int biXPelsPerMeter;
-        public int biYPelsPerMeter;
-        public uint biClrUsed;
-        public uint biClrImportant;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct IconInfo
-    {
-        [MarshalAs(UnmanagedType.Bool)]
-        public bool fIcon;
-        public int xHotspot;
-        public int yHotspot;
-        public IntPtr hbmMask;
-        public IntPtr hbmColor;
-    }
-
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool Shell_NotifyIconW(uint dwMessage, ref NotifyIconData lpData);
@@ -497,6 +348,10 @@ internal sealed class NativeTrayIcon : IDisposable
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool PostMessage(IntPtr hWnd, int Msg, IntPtr wParam, IntPtr lParam);
 
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetCursorPos(out Win32AppLoop.PointNative lpPoint);
+
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr LoadImageW(IntPtr hInst, IntPtr name, uint type, int cx, int cy, uint fuLoad);
 
@@ -504,25 +359,10 @@ internal sealed class NativeTrayIcon : IDisposable
     private static extern IntPtr CreateIconFromResourceEx(IntPtr presbits, uint dwResSize, [MarshalAs(UnmanagedType.Bool)] bool fIcon, uint dwVer, int cxDesired, int cyDesired, uint Flags);
 
     [DllImport("user32.dll")]
-    private static extern IntPtr CreateIconIndirect(ref IconInfo piconinfo);
-
-    [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool DestroyIcon(IntPtr hIcon);
 
     [DllImport("user32.dll")]
-    private static extern IntPtr GetDC(IntPtr hWnd);
-
-    [DllImport("user32.dll")]
-    private static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
-
-    [DllImport("gdi32.dll")]
-    private static extern IntPtr CreateDIBSection(IntPtr hdc, ref BitmapInfoHeader pbmi, uint usage, out IntPtr ppvBits, IntPtr hSection, uint offset);
-
-    [DllImport("gdi32.dll")]
-    private static extern IntPtr CreateBitmap(int nWidth, int nHeight, uint nPlanes, uint nBitCount, IntPtr lpBits);
-
-    [DllImport("gdi32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool DeleteObject(IntPtr hObject);
+    private static extern bool DestroyWindow(IntPtr hWnd);
 }

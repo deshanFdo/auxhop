@@ -1,16 +1,14 @@
-using System.Windows;
-using System.Windows.Media;
-using System.Windows.Media.Imaging;
+using AudioSwitch.NativeUi;
 
 namespace AudioSwitch.AudioCore;
 
-/// <summary>Picks a vivid dominant color from a (small, already decoded) album-art bitmap.</summary>
+/// <summary>Picks a vivid dominant color from a small, already-decoded BGRA32 album-art thumbnail.</summary>
 internal static class AlbumColorExtractor
 {
     private const int HueBuckets = 24;
     private static readonly object CacheLock = new();
-    private static WeakReference<BitmapSource>? _cachedSource;
-    private static Color? _cachedColor;
+    private static WeakReference<GdiPlusThumbnail>? _cachedSource;
+    private static UiColor? _cachedColor;
 
     /// <summary>Maps an output peak level [0..1] to center-outward horizontal beam scale [0.18..1.0].</summary>
     public static double ComputeReactiveScale(double level)
@@ -19,7 +17,7 @@ internal static class AlbumColorExtractor
         return Math.Clamp(0.18 + 0.82 * Math.Pow(clamped, 0.42), 0.18, 1.0);
     }
 
-    public static Color? Extract(BitmapSource? source)
+    public static UiColor? Extract(GdiPlusThumbnail? source)
     {
         if (source == null) return null;
 
@@ -31,30 +29,25 @@ internal static class AlbumColorExtractor
             }
         }
 
-        Color? extracted = ExtractCore(source);
+        UiColor? extracted = ExtractCore(source);
         lock (CacheLock)
         {
-            _cachedSource = new WeakReference<BitmapSource>(source);
+            _cachedSource = new WeakReference<GdiPlusThumbnail>(source);
             _cachedColor = extracted;
         }
         return extracted;
     }
 
-    private static Color? ExtractCore(BitmapSource source)
+    private static UiColor? ExtractCore(GdiPlusThumbnail source)
     {
         try
         {
-            var converted = source.Format == PixelFormats.Bgra32
-                ? source
-                : new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0);
-            int w = converted.PixelWidth;
-            int h = converted.PixelHeight;
-            if (w <= 0 || h <= 0) return null;
+            int w = source.Width;
+            int h = source.Height;
+            byte[] pixels = source.Bgra32Pixels;
+            if (w <= 0 || h <= 0 || pixels.Length < w * h * 4) return null;
 
             int stride = w * 4;
-            var pixels = new byte[stride * h];
-            converted.CopyPixels(pixels, stride, 0);
-
             Span<double> weight = stackalloc double[HueBuckets];
             Span<double> sumR = stackalloc double[HueBuckets];
             Span<double> sumG = stackalloc double[HueBuckets];
@@ -89,7 +82,6 @@ internal static class AlbumColorExtractor
             double bestW = 0;
             for (int k = 0; k < HueBuckets; k++)
             {
-                // Merge a bucket with its neighbours so a hue straddling a boundary still wins.
                 double w3 = weight[k] + weight[(k + 1) % HueBuckets] * 0.5 + weight[(k + HueBuckets - 1) % HueBuckets] * 0.5;
                 if (w3 > bestW)
                 {
@@ -109,7 +101,7 @@ internal static class AlbumColorExtractor
             ss = Math.Clamp(ss, 0.62, 1.0);
             vv = Math.Clamp(vv, 0.88, 1.0);
             HsvToRgb(hh, ss, vv, out byte rr, out byte gg, out byte bb);
-            return Color.FromRgb(rr, gg, bb);
+            return UiColor.FromRgb(rr, gg, bb);
         }
         catch
         {
@@ -125,22 +117,10 @@ internal static class AlbumColorExtractor
         v = max;
         s = max <= 0 ? 0 : d / max;
 
-        if (d <= 1e-9)
-        {
-            h = 0;
-        }
-        else if (max == r)
-        {
-            h = 60 * (((g - b) / d) % 6);
-        }
-        else if (max == g)
-        {
-            h = 60 * (((b - r) / d) + 2);
-        }
-        else
-        {
-            h = 60 * (((r - g) / d) + 4);
-        }
+        if (d <= 1e-9) h = 0;
+        else if (max == r) h = 60 * (((g - b) / d) % 6);
+        else if (max == g) h = 60 * (((b - r) / d) + 2);
+        else h = 60 * (((r - g) / d) + 4);
 
         if (h < 0) h += 360;
     }
@@ -154,10 +134,10 @@ internal static class AlbumColorExtractor
 
         if (hp < 1) { r1 = c; g1 = x; }
         else if (hp < 2) { r1 = x; g1 = c; }
-        else if (hp < 3) { g1 = c; b1 = x; }
-        else if (hp < 4) { g1 = x; b1 = c; }
-        else if (hp < 5) { r1 = x; b1 = c; }
-        else { r1 = c; b1 = x; }
+        else if (hp < 3) { r1 = 0; g1 = c; b1 = x; }
+        else if (hp < 4) { r1 = 0; g1 = x; b1 = c; }
+        else if (hp < 5) { r1 = x; g1 = 0; b1 = c; }
+        else { r1 = c; g1 = 0; b1 = x; }
 
         double m = v - c;
         r = (byte)Math.Round((r1 + m) * 255);

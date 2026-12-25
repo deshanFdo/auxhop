@@ -1,7 +1,13 @@
-using System.Windows;
-using System.Windows.Media;
-
 namespace AudioSwitch.AudioCore;
+
+public readonly record struct UiColor(byte A, byte R, byte G, byte B)
+{
+    public static UiColor FromRgb(byte r, byte g, byte b) => new(255, r, g, b);
+    public static UiColor FromArgb(byte a, byte r, byte g, byte b) => new(a, r, g, b);
+    public uint ToArgb() => ((uint)A << 24) | ((uint)R << 16) | ((uint)G << 8) | B;
+    public uint ToColorRef() => ((uint)B << 16) | ((uint)G << 8) | R;
+    public UiColor WithAlpha(byte alpha) => new(alpha, R, G, B);
+}
 
 public enum SurfaceTheme
 {
@@ -26,149 +32,53 @@ public sealed class ThemePalette
     public required AccentPreset Accent { get; init; }
     public required bool IsLight { get; init; }
 
-    public required Color ChassisColor { get; init; }
-    public required Color ThinLineShellColor { get; init; }
-    public required Color ThinLineHaloColor { get; init; }
-    public required Color ThinLineTrackEdge { get; init; }
-    public required Color ThinLineTrackCenter { get; init; }
-    public required Color ThinLineBeamCore { get; init; }
+    public required UiColor ChassisColor { get; init; }
+    public required UiColor ThinLineShellColor { get; init; }
+    public required UiColor ThinLineHaloColor { get; init; }
+    public required UiColor ThinLineTrackEdge { get; init; }
+    public required UiColor ThinLineTrackCenter { get; init; }
+    public required UiColor ThinLineBeamCore { get; init; }
 
-    public required Color RackColor { get; init; }
-    public required Color WellColor { get; init; }
-    public required Color DeepWellColor { get; init; }
-    public required Color ElevatedColor { get; init; }
-    public required Color SegmentActiveColor { get; init; }
-    public required Color SegmentActiveBorderColor { get; init; }
-    public required Color ControlHoverColor { get; init; }
+    public required UiColor RackColor { get; init; }
+    public required UiColor WellColor { get; init; }
+    public required UiColor DeepWellColor { get; init; }
+    public required UiColor ElevatedColor { get; init; }
+    public required UiColor SegmentActiveColor { get; init; }
+    public required UiColor SegmentActiveBorderColor { get; init; }
+    public required UiColor ControlHoverColor { get; init; }
 
-    public required Color BorderColor { get; init; }
-    public required Color ChassisBorderColor { get; init; }
-    public required Color ControlBorderColor { get; init; }
-    public required Color DividerColor { get; init; }
-    public required Color TrackBgColor { get; init; }
-    public required Color StepIdleColor { get; init; }
-    public required Color TopSheenColor { get; init; }
+    public required UiColor BorderColor { get; init; }
+    public required UiColor ChassisBorderColor { get; init; }
+    public required UiColor ControlBorderColor { get; init; }
+    public required UiColor DividerColor { get; init; }
+    public required UiColor TrackBgColor { get; init; }
+    public required UiColor StepIdleColor { get; init; }
+    public required UiColor TopSheenColor { get; init; }
 
-    public required Color TextPrimaryColor { get; init; }
-    public required Color TextSecondaryColor { get; init; }
-    public required Color TextMutedColor { get; init; }
+    public required UiColor TextPrimaryColor { get; init; }
+    public required UiColor TextSecondaryColor { get; init; }
+    public required UiColor TextMutedColor { get; init; }
 
-    public required Color PlayBtnBgColor { get; init; }
-    public required Color PlayBtnFgColor { get; init; }
+    public required UiColor PlayBtnBgColor { get; init; }
+    public required UiColor PlayBtnFgColor { get; init; }
 
-    public required Color AccentColor { get; init; }
-    public required Color AccentBorderColor { get; init; }
-    public required Color AccentOnTextColor { get; init; }
-    public required Color AccentBadgeBgColor { get; init; }
-    public required Color AccentBadgeBorderColor { get; init; }
-
-    public required SolidColorBrush ChassisBrush { get; init; }
-    public required SolidColorBrush ThinLineShellBrush { get; init; }
-    public required SolidColorBrush ThinLineHaloBrush { get; init; }
-    public required SolidColorBrush RackBrush { get; init; }
-    public required SolidColorBrush WellBrush { get; init; }
-    public required SolidColorBrush DeepWellBrush { get; init; }
-    public required SolidColorBrush ElevatedBrush { get; init; }
-    public required SolidColorBrush SegmentActiveBrush { get; init; }
-    public required SolidColorBrush SegmentActiveBorderBrush { get; init; }
-    public required SolidColorBrush ControlHoverBrush { get; init; }
-    public required SolidColorBrush BorderBrush { get; init; }
-    public required SolidColorBrush ChassisBorderBrush { get; init; }
-    public required SolidColorBrush ControlBorderBrush { get; init; }
-    public required SolidColorBrush DividerBrush { get; init; }
-    public required SolidColorBrush TrackBgBrush { get; init; }
-    public required SolidColorBrush StepIdleBrush { get; init; }
-    public required SolidColorBrush TopSheenBrush { get; init; }
-    public required SolidColorBrush TextPrimaryBrush { get; init; }
-    public required SolidColorBrush TextSecondaryBrush { get; init; }
-    public required SolidColorBrush TextMutedBrush { get; init; }
-    public required SolidColorBrush PlayBtnBgBrush { get; init; }
-    public required SolidColorBrush PlayBtnFgBrush { get; init; }
-    public required SolidColorBrush AccentBrush { get; init; }
-    public required SolidColorBrush AccentBorderBrush { get; init; }
-    public required SolidColorBrush AccentOnTextBrush { get; init; }
-    public required SolidColorBrush AccentBadgeBgBrush { get; init; }
-    public required SolidColorBrush AccentBadgeBorderBrush { get; init; }
+    public required UiColor AccentColor { get; init; }
+    public required UiColor AccentBorderColor { get; init; }
+    public required UiColor AccentOnTextColor { get; init; }
+    public required UiColor AccentBadgeBgColor { get; init; }
+    public required UiColor AccentBadgeBorderColor { get; init; }
 }
 
 public static class ThemeManager
 {
-    public static readonly string[] RequiredResourceKeys =
-    [
-        "BrushChassis",
-        "BrushThinLineShell",
-        "BrushThinLineHalo",
-        "BrushRack",
-        "BrushWell",
-        "BrushDeepWell",
-        "BrushElevated",
-        "BrushSegmentActive",
-        "BrushSegmentActiveBorder",
-        "BrushControlHover",
-        "BrushBorder",
-        "BrushChassisBorder",
-        "BrushControlBorder",
-        "BrushDivider",
-        "BrushTrackBg",
-        "BrushStepIdle",
-        "BrushTopSheen",
-        "BrushTextPrimary",
-        "BrushTextSecondary",
-        "BrushTextMuted",
-        "BrushPlayBtnBg",
-        "BrushPlayBtnFg",
-        "BrushAccent",
-        "BrushAccentBorder",
-        "BrushAccentOnText",
-        "BrushAccentBadgeBg",
-        "BrushAccentBadgeBorder"
-    ];
-
     public static ThemePalette Current { get; private set; } =
         BuildPalette(SurfaceTheme.MatteObsidian, AccentPreset.Vermilion);
 
-    public static ThemePalette Apply(ResourceDictionary? resources, SurfaceTheme theme, AccentPreset accent)
+    public static ThemePalette Apply(SurfaceTheme theme, AccentPreset accent)
     {
         var palette = BuildPalette(theme, accent);
         Current = palette;
-
-        if (resources != null)
-        {
-            WriteResources(resources, palette);
-        }
-
         return palette;
-    }
-
-    public static void WriteResources(ResourceDictionary resources, ThemePalette p)
-    {
-        resources["BrushChassis"] = p.ChassisBrush;
-        resources["BrushThinLineShell"] = p.ThinLineShellBrush;
-        resources["BrushThinLineHalo"] = p.ThinLineHaloBrush;
-        resources["BrushRack"] = p.RackBrush;
-        resources["BrushWell"] = p.WellBrush;
-        resources["BrushDeepWell"] = p.DeepWellBrush;
-        resources["BrushElevated"] = p.ElevatedBrush;
-        resources["BrushSegmentActive"] = p.SegmentActiveBrush;
-        resources["BrushSegmentActiveBorder"] = p.SegmentActiveBorderBrush;
-        resources["BrushControlHover"] = p.ControlHoverBrush;
-        resources["BrushBorder"] = p.BorderBrush;
-        resources["BrushChassisBorder"] = p.ChassisBorderBrush;
-        resources["BrushControlBorder"] = p.ControlBorderBrush;
-        resources["BrushDivider"] = p.DividerBrush;
-        resources["BrushTrackBg"] = p.TrackBgBrush;
-        resources["BrushStepIdle"] = p.StepIdleBrush;
-        resources["BrushTopSheen"] = p.TopSheenBrush;
-        resources["BrushTextPrimary"] = p.TextPrimaryBrush;
-        resources["BrushTextSecondary"] = p.TextSecondaryBrush;
-        resources["BrushTextMuted"] = p.TextMutedBrush;
-        resources["BrushPlayBtnBg"] = p.PlayBtnBgBrush;
-        resources["BrushPlayBtnFg"] = p.PlayBtnFgBrush;
-        resources["BrushAccent"] = p.AccentBrush;
-        resources["BrushAccentBorder"] = p.AccentBorderBrush;
-        resources["BrushAccentOnText"] = p.AccentOnTextBrush;
-        resources["BrushAccentBadgeBg"] = p.AccentBadgeBgBrush;
-        resources["BrushAccentBadgeBorder"] = p.AccentBadgeBorderBrush;
     }
 
     public static ThemePalette BuildPalette(SurfaceTheme theme, AccentPreset accent)
@@ -178,10 +88,10 @@ public static class ThemeManager
 
         bool isLight = theme == SurfaceTheme.WarmBraun;
 
-        Color chassis, thinShell, thinHalo, thinEdge, thinCenter, thinCore;
-        Color rack, well, deepWell, elevated, segActive, segBorder, hover;
-        Color border, chassisBorder, ctrlBorder, divider, trackBg, stepIdle, sheen;
-        Color textPrimary, textSecondary, textMuted, playBg, playFg;
+        UiColor chassis, thinShell, thinHalo, thinEdge, thinCenter, thinCore;
+        UiColor rack, well, deepWell, elevated, segActive, segBorder, hover;
+        UiColor border, chassisBorder, ctrlBorder, divider, trackBg, stepIdle, sheen;
+        UiColor textPrimary, textSecondary, textMuted, playBg, playFg;
 
         switch (theme)
         {
@@ -299,7 +209,7 @@ public static class ThemeManager
                 break;
         }
 
-        Color accentCol, accentBorder, accentOnText;
+        UiColor accentCol, accentBorder, accentOnText;
         switch (accent)
         {
             case AccentPreset.PhosphorGreen:
@@ -334,8 +244,8 @@ public static class ThemeManager
                 break;
         }
 
-        Color badgeBg = Blend(rack, accentCol, isLight ? 0.14 : 0.18);
-        Color badgeBorder = Hex(isLight ? (byte)0x80 : (byte)0x72, accentCol.R, accentCol.G, accentCol.B);
+        UiColor badgeBg = Blend(rack, accentCol, isLight ? 0.14 : 0.18);
+        UiColor badgeBorder = Hex(isLight ? (byte)0x80 : (byte)0x72, accentCol.R, accentCol.G, accentCol.B);
 
         return new ThemePalette
         {
@@ -371,53 +281,18 @@ public static class ThemeManager
             AccentBorderColor = accentBorder,
             AccentOnTextColor = accentOnText,
             AccentBadgeBgColor = badgeBg,
-            AccentBadgeBorderColor = badgeBorder,
-
-            ChassisBrush = Freeze(chassis),
-            ThinLineShellBrush = Freeze(thinShell),
-            ThinLineHaloBrush = Freeze(thinHalo),
-            RackBrush = Freeze(rack),
-            WellBrush = Freeze(well),
-            DeepWellBrush = Freeze(deepWell),
-            ElevatedBrush = Freeze(elevated),
-            SegmentActiveBrush = Freeze(segActive),
-            SegmentActiveBorderBrush = Freeze(segBorder),
-            ControlHoverBrush = Freeze(hover),
-            BorderBrush = Freeze(border),
-            ChassisBorderBrush = Freeze(chassisBorder),
-            ControlBorderBrush = Freeze(ctrlBorder),
-            DividerBrush = Freeze(divider),
-            TrackBgBrush = Freeze(trackBg),
-            StepIdleBrush = Freeze(stepIdle),
-            TopSheenBrush = Freeze(sheen),
-            TextPrimaryBrush = Freeze(textPrimary),
-            TextSecondaryBrush = Freeze(textSecondary),
-            TextMutedBrush = Freeze(textMuted),
-            PlayBtnBgBrush = Freeze(playBg),
-            PlayBtnFgBrush = Freeze(playFg),
-            AccentBrush = Freeze(accentCol),
-            AccentBorderBrush = Freeze(accentBorder),
-            AccentOnTextBrush = Freeze(accentOnText),
-            AccentBadgeBgBrush = Freeze(badgeBg),
-            AccentBadgeBorderBrush = Freeze(badgeBorder)
+            AccentBadgeBorderColor = badgeBorder
         };
     }
 
-    private static Color Rgb(byte r, byte g, byte b) => Color.FromRgb(r, g, b);
-    private static Color Hex(byte a, byte r, byte g, byte b) => Color.FromArgb(a, r, g, b);
+    private static UiColor Rgb(byte r, byte g, byte b) => UiColor.FromRgb(r, g, b);
+    private static UiColor Hex(byte a, byte r, byte g, byte b) => UiColor.FromArgb(a, r, g, b);
 
-    private static Color Blend(Color baseColor, Color tint, double amount)
+    private static UiColor Blend(UiColor baseColor, UiColor tint, double amount)
     {
         byte r = (byte)Math.Clamp(Math.Round(baseColor.R + (tint.R - baseColor.R) * amount), 0, 255);
         byte g = (byte)Math.Clamp(Math.Round(baseColor.G + (tint.G - baseColor.G) * amount), 0, 255);
         byte b = (byte)Math.Clamp(Math.Round(baseColor.B + (tint.B - baseColor.B) * amount), 0, 255);
-        return Color.FromRgb(r, g, b);
-    }
-
-    private static SolidColorBrush Freeze(Color color)
-    {
-        var b = new SolidColorBrush(color);
-        b.Freeze();
-        return b;
+        return UiColor.FromRgb(r, g, b);
     }
 }
