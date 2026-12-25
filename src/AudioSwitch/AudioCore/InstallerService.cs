@@ -18,7 +18,7 @@ internal sealed record InstallOptions(
 internal static class InstallerService
 {
     public const string AppDisplayName = "AuxHop";
-    public const string AppVersion = "1.9.0";
+    public const string AppVersion = "1.9.1";
     public const string PublisherName = "AuxHop Labs";
     public const string RepoUrl = "https://github.com/deshanFdo/auxhop";
 
@@ -144,7 +144,7 @@ internal static class InstallerService
             ?? throw new InvalidOperationException("Cannot locate running executable path.");
 
         progress?.Report((15, "Stopping any running AuxHop instance..."));
-        await StopOtherAudioSwitchInstancesAsync();
+        await StopOtherAudioSwitchInstancesAsync().ConfigureAwait(false);
 
         progress?.Report((35, "Copying application to LocalAppData..."));
         Directory.CreateDirectory(DefaultInstallDir);
@@ -168,7 +168,7 @@ internal static class InstallerService
                     }
                 }
                 File.Copy(sourceExe, targetExe, overwrite: true);
-            });
+            }).ConfigureAwait(false);
         }
 
         SealInstalledBinary(targetExe);
@@ -237,7 +237,7 @@ internal static class InstallerService
 
     public static async Task UninstallAsync(bool scheduleDeferredSelfDelete = true)
     {
-        await StopOtherAudioSwitchInstancesAsync();
+        await StopOtherAudioSwitchInstancesAsync().ConfigureAwait(false);
 
         foreach (string shortcut in new[] { StartMenuShortcutPath, DesktopShortcutPath, WaveDockStartMenuShortcutPath, WaveDockDesktopShortcutPath, LegacyStartMenuShortcutPath, LegacyDesktopShortcutPath })
         {
@@ -311,7 +311,7 @@ internal static class InstallerService
                 }
                 catch (IOException) when (attempt < 7)
                 {
-                    await Task.Delay(250);
+                    await Task.Delay(250).ConfigureAwait(false);
                 }
                 catch
                 {
@@ -573,7 +573,7 @@ internal static class InstallerService
             startup = false;
         }
 
-        await InstallAsync(new InstallOptions(startMenu, desktop, startup, LaunchAfterInstall: true));
+        await InstallAsync(new InstallOptions(startMenu, desktop, startup, LaunchAfterInstall: true)).ConfigureAwait(false);
         Version curVer = Version.TryParse(AppVersion, out var parsed) ? parsed : new Version(0, 0, 0);
         RepointShortcutsIfTargetMatches(previousExePath, DefaultExePath);
         CleanupSupersededBinaries(curVer, previousExePath);
@@ -1002,7 +1002,7 @@ internal static class InstallerService
         return null;
     }
 
-    internal static async Task StopOlderInstancesAsync() => await StopOtherAudioSwitchInstancesAsync();
+    internal static async Task StopOlderInstancesAsync() => await StopOtherAudioSwitchInstancesAsync().ConfigureAwait(false);
 
     private static void ScheduleStagedUpdateCleanup()
     {
@@ -1075,14 +1075,14 @@ internal static class InstallerService
                 try
                 {
                     proc.Kill(entireProcessTree: true);
-                    await proc.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(4));
+                    await proc.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(4)).ConfigureAwait(false);
                 }
                 catch { }
             }
 
             proc.Dispose();
         }
-        await Task.Delay(300);
+        await Task.Delay(300).ConfigureAwait(false);
     }
 
     private static bool IsStagingExecutable(string? exePath)

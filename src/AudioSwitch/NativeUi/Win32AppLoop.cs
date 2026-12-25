@@ -26,15 +26,20 @@ internal static class Win32AppLoop
     public static UiDispatcher Dispatcher { get; } = new();
     public static IntPtr DispatchHwnd => _dispatchHwnd;
 
-    public static void Initialize()
+    public static void EnsureDpiAwareness()
     {
-        if (_dispatchHwnd != IntPtr.Zero) return;
-
         try { SetProcessDpiAwarenessContext(new IntPtr(DpiAwarenessContextPerMonitorAwareV2)); }
         catch
         {
             try { SetProcessDPIAware(); } catch { }
         }
+    }
+
+    public static void Initialize()
+    {
+        if (_dispatchHwnd != IntPtr.Zero) return;
+
+        EnsureDpiAwareness();
 
         _uiThreadId = GetCurrentThreadId();
         SynchronizationContext.SetSynchronizationContext(new UiSynchronizationContext());

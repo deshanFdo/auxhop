@@ -6,9 +6,9 @@
 > Don't. AuxHop docks an iOS-inspired Dynamic Island at the top edge of your screen so you can switch AUX, Bluetooth headsets, speakers, and microphones in a single click, without touching a cable.
 
 - **Live Website & Download:** https://auxhop.vercel.app
-- **Windows Download (`v1.9.0`, Self-Contained Win32 + GDI+, 29.5 MB):** https://auxhop.vercel.app/download
-- **Ubuntu / Debian `.deb` (`v1.9.0`, Self-Contained, 36.3 MB):** https://auxhop.vercel.app/download-deb
-- **Linux Generic `.tar.gz` (`v1.9.0`):** https://auxhop.vercel.app/download-linux
+- **Windows Download (`v1.9.1`, Self-Contained Win32 + GDI+, 29.5 MB):** https://auxhop.vercel.app/download
+- **Ubuntu / Debian `.deb` (`v1.9.1`, Self-Contained, 36.3 MB):** https://auxhop.vercel.app/download-deb
+- **Linux Generic `.tar.gz` (`v1.9.1`):** https://auxhop.vercel.app/download-linux
 - **Architecture Deep Dive:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - **Feature Requests & Bug Reports:** Need a new feature or caught a bug? Let me know at [deshanfernando67@gmail.com](mailto:deshanfernando67@gmail.com?subject=AuxHop%20Feature%20Request%20or%20Bug) or [open an issue](https://github.com/deshanFdo/auxhop/issues).
 
@@ -28,7 +28,7 @@
 - **Single-Player Media Switcher, Synced Lyrics & Hidden Tray**
   - Switch cleanly between **Spotify** and **YouTube Music** with targeted single-player exclusivity (`Spotify <-> YouTube Music` only, so pausing music or watching normal browser YouTube videos is never interrupted), Chromium watch-history auto-resume, auto-launch on Play (with a guided install prompt if Spotify or YT Music isn't installed), Windows **Hidden Icons `^`** / Linux `MPRIS2`, and **two-stage in-app lyrics** (`Lyrics` button queries Stage 1 album-aware `LRCLIB` exact/tight timing with LRC `[offset:]` support, full-artist + studio/live/acoustic/remix version parity, inline `-0.5s`/`+0.5s` sync nudge, and `Next` match switcher; if missing, shows an explicit **`Show lyrics from the web`** button + editable search bar across `LRCLIB`, `NetEase`, `Genius`, and `lyrics.ovh`).
 - **Zero-WiFi Offline Runtime, Standalone `--portable` Mode, Auto Shortcuts & Low-Memory Architecture**
-  - **100% Zero Background WiFi & Pure Win32 + GDI+ Engine (Windows `v1.9.0`):** AuxHop Windows (`29.5 MB`) removes WPF and DirectX/GPU driver overhead in favor of a pure `.NET 8` Win32 Layered Window + GDI+ 2D engine (`~9.4-23.6 MB` working set, `0` loaded WPF/DirectX/Intel DX9 DLLs, `~0%` idle CPU). `HttpClient` sockets stay completely unallocated until you explicitly click **Customize -> Check** (updates) or **Lyrics / Show lyrics from the web**. Configured `.NET 8` runtime GC memory conservation (`System.GC.ConserveMemory=9`, `RetainVM=false`), debounced foreground hooks, single-pass process snapshots, cached album-art decoding, stack-allocated color histograms, and settled Gen-2 compaction keep RAM and CPU minimal.
+  - **100% Zero Background WiFi & Pure Win32 + GDI+ Engine (Windows `v1.9.1`):** AuxHop Windows (`29.5 MB`) removes WPF and DirectX/GPU driver overhead in favor of a pure `.NET 8` Win32 Layered Window + GDI+ 2D engine (`~9.4-23.6 MB` working set, `0` loaded WPF/DirectX/Intel DX9 DLLs, `~0%` idle CPU). `HttpClient` sockets stay completely unallocated until you explicitly click **Customize -> Check** (updates) or **Lyrics / Show lyrics from the web**. Configured `.NET 8` runtime GC memory conservation (`System.GC.ConserveMemory=9`, `RetainVM=false`), debounced foreground hooks, single-pass process snapshots, cached album-art decoding, stack-allocated color histograms, and settled Gen-2 compaction keep RAM and CPU minimal.
   - **Standalone + `--portable` Zero-Install:** First run automatically creates Desktop & Start Menu shortcuts on Windows; pass `--portable` (or place an empty `auxhop.portable` file beside the binary on Windows/Linux) to run standalone out of any folder with zero install writes. Duplicate launches are silently ignored, manual updates verify `SHA-256` and auto-relaunch, and uninstalls cleanly via Windows **Installed Apps**, `sudo apt purge auxhop`, or `--uninstall`.
 - **Connected-Only Bluetooth Battery Rings, Persistent Screen Brightness & DVD Sleep Mode**
   - Shows circular gauges strictly for actively connected Bluetooth headsets (`DEVPKEY_Device_IsConnected` + ContainerId matching on Windows; `org.bluez.Battery1` + UPower on Linux) alongside laptop battery, RAM, CPU, and clock.
@@ -43,7 +43,7 @@ If you need a new feature, headset/app quirk fix, or caught a bug anywhere in Au
 
 - **Email:** [deshanfernando67@gmail.com](mailto:deshanfernando67@gmail.com?subject=AuxHop%20Feedback%20%2F%20Bug%20Report)
 - **GitHub Issues:** https://github.com/deshanFdo/auxhop/issues
-- *(Optional for device/battery bugs)* Run `.\AuxHop-1.9.0.exe --diag` (Windows) or `AuxHop --diag` (Linux) and paste the output in your email or issue. Pass `--portable` (or keep `auxhop.portable` next to the binary) to run strictly standalone without installing.
+- *(Optional for device/battery bugs)* Run `.\AuxHop-1.9.1.exe --diag` (Windows) or `AuxHop --diag` (Linux) and paste the output in your email or issue. Pass `--portable` (or keep `auxhop.portable` next to the binary) to run strictly standalone without installing.
 - **Note on Linux Support:** I work exclusively on Windows (`10/11`) and don't have a personal Linux machine to test every distro, PipeWire, or X11/Wayland environment directly. I built the dedicated `.deb` / `.tar.gz` Linux build specifically for Linux users, so if you catch any errors on Linux, please let me know!
 
 ---
@@ -64,8 +64,8 @@ If you need a new feature, headset/app quirk fix, or caught a bug anywhere in Au
 
 ```powershell
 dotnet publish src/AudioSwitch/AudioSwitch.csproj -c Release -r win-x64 -o dist
-.\dist\AuxHop-1.9.0.exe --diag
-.\dist\AuxHop-1.9.0.exe --portable --smoke-test
+.\dist\AuxHop-1.9.1.exe --diag
+.\dist\AuxHop-1.9.1.exe --portable --smoke-test
 ```
 
 ### Ubuntu / Debian Linux (`linux-x64`)
@@ -75,13 +75,13 @@ dotnet publish src/AudioSwitch.Linux/AudioSwitch.Linux.csproj -c Release -r linu
 python3 packaging/linux/build_packages.py
 
 # Install .deb or standalone tarball:
-sudo apt install ./dist-linux/auxhop_1.9.0_amd64.deb
+sudo apt install ./dist-linux/auxhop_1.9.1_amd64.deb
 ```
 
-### Artifact SHA-256 Checksums (`v1.9.0`)
+### Artifact SHA-256 Checksums (`v1.9.1`)
 
 ```text
-AFA3F3261A65D9DAAF16FE22D055BC5AC41657F02B786839BB01FA0D35035E90  AuxHop-1.9.0.exe (Windows v1.9.0, 29.5 MB)
-AF070044A6FBA884449CF58850AC2462ED377B5DBB821B14F09F8B1E85B16C8E  auxhop_1.9.0_amd64.deb (Linux v1.9.0, 36.3 MB)
-3AD1FE1E86094CA9BB826647D027E995FC63E587F781A2BDE86114C85051718C  AuxHop-linux-x64.tar.gz (Linux v1.9.0, 36.3 MB)
+23E8F9F3B943155CDD5BD8AC2ECEA677F03B24E28C1F2CFB5C35FB945D6092DB  AuxHop-1.9.1.exe (Windows v1.9.1, 29.5 MB)
+315C25557063B98BDA6E80D135E80B28785E4540581792628A6EA98E0ABA72F9  auxhop_1.9.1_amd64.deb (Linux v1.9.1, 36.3 MB)
+0EEFF157C253B06B1EDF3DD58665B8D6C93801B697DE2CBBF12C0F0636BF3DEB  AuxHop-linux-x64.tar.gz (Linux v1.9.1, 36.3 MB)
 ```

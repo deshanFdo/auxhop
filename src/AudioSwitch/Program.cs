@@ -25,7 +25,7 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
-        Win32AppLoop.Initialize();
+        Win32AppLoop.EnsureDpiAwareness();
 
         if (args.Any(a => a.Equals("--diag", StringComparison.OrdinalIgnoreCase)))
         {
@@ -162,6 +162,7 @@ internal static class Program
         {
             if (!isPortable && InstallerService.IsLaunchedAsSetup(args))
             {
+                Win32AppLoop.Initialize();
                 var setupSettings = IslandSettings.Load();
                 ThemeManager.Apply(setupSettings.Theme, setupSettings.Accent);
                 using var setupWindow = new SetupWindow();
@@ -235,6 +236,8 @@ internal static class Program
                     InstallerService.CleanupSupersededBinaries(currentVersion, cleanupOldPath);
                 });
             }
+
+            Win32AppLoop.Initialize();
 
             var initialSettings = IslandSettings.Load();
             ThemeManager.Apply(initialSettings.Theme, initialSettings.Accent);
