@@ -83,17 +83,17 @@ internal sealed class NativePopupMenuWindow : IDisposable
             {
                 if (it != null)
                 {
-                    var m = tmp.MeasureText(it.Text, 11.5f, 420f);
+                    var m = tmp.MeasureText(it.Text, 12f, 420f);
                     if (m.Width > maxTextW) maxTextW = m.Width;
                 }
             }
         }
 
-        _logicalW = Math.Clamp((int)Math.Ceiling(maxTextW + 34f), minWidth, 340);
-        int totalH = 8;
+        _logicalW = Math.Clamp((int)Math.Ceiling(maxTextW + 38f), minWidth, 360);
+        int totalH = 10;
         foreach (var it in _items)
         {
-            totalH += it == null ? 9 : 26;
+            totalH += it == null ? 9 : 28;
         }
         _logicalH = Math.Min(420, totalH);
 
@@ -132,7 +132,7 @@ internal sealed class NativePopupMenuWindow : IDisposable
             g.FillRoundRect(0.5f, 0.5f, _logicalW - 1f, _logicalH - 1f, 7f, p.DeepWellColor);
             g.DrawRoundRect(0.5f, 0.5f, _logicalW - 1f, _logicalH - 1f, 7f, p.ChassisBorderColor, 1f);
 
-            float y = 4f;
+            float y = 5f;
             int rowIdx = 0;
             foreach (var it in _items)
             {
@@ -143,33 +143,33 @@ internal sealed class NativePopupMenuWindow : IDisposable
                     continue;
                 }
 
-                var rowRect = new UiRect(4f, y, _logicalW - 8f, 25f);
+                var rowRect = new UiRect(5f, y, _logicalW - 10f, 26f);
                 bool hovered = rowIdx == _hoveredIndex;
                 if (hovered)
                 {
-                    g.FillRoundRect(rowRect.X, rowRect.Y, rowRect.Width, rowRect.Height, 4.5f, p.ControlHoverColor);
-                    g.DrawRoundRect(rowRect.X, rowRect.Y, rowRect.Width, rowRect.Height, 4.5f, p.AccentColor, 1f);
+                    g.FillRoundRect(rowRect.X, rowRect.Y, rowRect.Width, rowRect.Height, 5f, p.ControlHoverColor);
+                    g.DrawRoundRect(rowRect.X, rowRect.Y, rowRect.Width, rowRect.Height, 5f, p.AccentColor, 1f);
                 }
 
                 if (it.IsSelected)
                 {
-                    g.DrawGlyph(VectorGlyph.Check, rowRect.X + 6f, rowRect.Y + 6.5f, 12f, p.AccentColor);
+                    g.DrawGlyph(VectorGlyph.Check, rowRect.X + 6f, rowRect.Y + 7f, 12f, p.AccentColor);
                 }
 
-                float textLeft = _items.Any(x => x?.IsSelected == true) ? rowRect.X + 22f : rowRect.X + 8f;
+                float textLeft = _items.Any(x => x?.IsSelected == true) ? rowRect.X + 23f : rowRect.X + 9f;
                 g.DrawText(
                     it.Text,
                     textLeft,
                     rowRect.Y,
                     rowRect.Width - (textLeft - rowRect.X) - 6f,
                     rowRect.Height,
-                    11f,
+                    11.8f,
                     it.IsSelected ? p.AccentColor : p.TextPrimaryColor,
                     bold: it.IsSelected);
 
                 _hitRows.Add((rowRect, it));
                 rowIdx++;
-                y += 26f;
+                y += 28f;
             }
         }
 

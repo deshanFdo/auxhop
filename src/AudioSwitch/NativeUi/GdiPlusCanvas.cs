@@ -108,14 +108,14 @@ internal sealed class LayeredDibSurface : IDisposable
         GdiPlusNative.EnsureStarted();
         GdiPlusNative.GdipCreateFromHDC(_memDc, out IntPtr g);
         GdiPlusNative.GdipSetSmoothingMode(g, 4);        // SmoothingModeAntiAlias
-        GdiPlusNative.GdipSetTextRenderingHint(g, 3);    // TextRenderingHintAntiAliasGridFit (clean premultiplied alpha)
+        GdiPlusNative.GdipSetTextRenderingHint(g, 3);    // Fallback hint for non-DIB GDI+ callers
         GdiPlusNative.GdipSetPixelOffsetMode(g, 4);      // PixelOffsetModeHalf
         GdiPlusNative.GdipSetInterpolationMode(g, 7);    // HighQualityBicubic
         if (Math.Abs(dpiScale - 1.0) > 0.001)
         {
             GdiPlusNative.GdipScaleWorldTransform(g, (float)dpiScale, (float)dpiScale, 0);
         }
-        return new GdiPlusContext(g);
+        return new GdiPlusContext(g, _bitsPtr, _width, _height, dpiScale);
     }
 
     public void Present(IntPtr hwnd, int screenX, int screenY, byte globalAlpha = 255)
@@ -241,13 +241,23 @@ internal sealed class LayeredDibSurface : IDisposable
     }
 }
 
-internal readonly struct GdiPlusContext : IDisposable
+internal sealed class GdiPlusContext : IDisposable
 {
     public IntPtr Handle { get; }
+    private readonly IntPtr _bitsPtr;
+    private readonly int _pxWidth;
+    private readonly int _pxHeight;
+    private readonly float _dpiScale;
+    private readonly Stack<UiRect?> _clipStack = new(4);
+    private UiRect? _activeLogicalClip;
 
-    public GdiPlusContext(IntPtr graphics)
+    public GdiPlusContext(IntPtr graphics, IntPtr bitsPtr = default, int pxWidth = 0, int pxHeight = 0, double dpiScale = 1.0)
     {
         Handle = graphics;
+        _bitsPtr = bitsPtr;
+        _pxWidth = pxWidth;
+        _pxHeight = pxHeight;
+        _dpiScale = (float)Math.Clamp(dpiScale, 0.5, 4.0);
     }
 
     public void Dispose()
@@ -260,23 +270,58 @@ internal readonly struct GdiPlusContext : IDisposable
 
     public uint SaveState()
     {
+        _clipStack.Push(_activeLogicalClip);
         GdiPlusNative.GdipSaveGraphics(Handle, out uint state);
         return state;
     }
 
-    public void RestoreState(uint state) => GdiPlusNative.GdipRestoreGraphics(Handle, state);
+    public void RestoreState(uint state)
+    {
+        _activeLogicalClip = _clipStack.Count > 0 ? _clipStack.Pop() : null;
+        GdiPlusNative.GdipRestoreGraphics(Handle, state);
+    }
+
+    private void IntersectLogicalClip(float x, float y, float w, float h)
+    {
+        var rect = new UiRect(x, y, Math.Max(0f, w), Math.Max(0f, h));
+        if (_activeLogicalClip is { } prev)
+        {
+            float nx = Math.Max(prev.X, rect.X);
+            float ny = Math.Max(prev.Y, rect.Y);
+            float nr = Math.Min(prev.Right, rect.Right);
+            float nb = Math.Min(prev.Bottom, rect.Bottom);
+            _activeLogicalClip = new UiRect(nx, ny, Math.Max(0f, nr - nx), Math.Max(0f, nb - ny));
+        }
+        else
+        {
+            _activeLogicalClip = rect;
+        }
+    }
 
     public void SetClipRect(float x, float y, float w, float h)
-        => GdiPlusNative.GdipSetClipRect(Handle, x, y, Math.Max(0, w), Math.Max(0, h), 1);
+    {
+        IntersectLogicalClip(x, y, w, h);
+        GdiPlusNative.GdipSetClipRect(Handle, x, y, Math.Max(0, w), Math.Max(0, h), 1);
+    }
 
     public void SetRoundedClip(float x, float y, float w, float h, float radius)
     {
+        IntersectLogicalClip(x, y, w, h);
         IntPtr path = CreateRoundRectPath(x, y, w, h, radius);
         if (path != IntPtr.Zero)
         {
             GdiPlusNative.GdipSetClipPath(Handle, path, 1);
             GdiPlusNative.GdipDeletePath(path);
         }
+    }
+
+    public void DrawSoftShadow(float x, float y, float w, float h, float radius)
+    {
+        FillRoundRect(x - 3f, y + 6f, w + 6f, h + 5f, radius + 3f, UiColor.FromArgb(6, 0, 0, 0));
+        FillRoundRect(x - 2f, y + 4.5f, w + 4f, h + 3.5f, radius + 2f, UiColor.FromArgb(11, 0, 0, 0));
+        FillRoundRect(x - 1f, y + 3f, w + 2f, h + 2f, radius + 1f, UiColor.FromArgb(16, 0, 0, 0));
+        FillRoundRect(x - 0.5f, y + 1.5f, w + 1f, h + 1f, radius + 0.5f, UiColor.FromArgb(22, 0, 0, 0));
+        FillRoundRect(x, y + 0.8f, w, h + 0.5f, radius, UiColor.FromArgb(28, 0, 0, 0));
     }
 
     public void FillRoundRect(float x, float y, float w, float h, float radius, UiColor color)
@@ -400,7 +445,7 @@ internal readonly struct GdiPlusContext : IDisposable
         }
     }
 
-    public void DrawText(
+    public unsafe void DrawText(
         string text,
         float x,
         float y,
@@ -416,6 +461,128 @@ internal readonly struct GdiPlusContext : IDisposable
         bool italic = false)
     {
         if (string.IsNullOrEmpty(text) || color.A == 0 || w <= 0 || h <= 0) return;
+
+        // Native ClearType DIB path: renders sharp Windows ClearType without GPU/DirectX dependencies.
+        if (_bitsPtr != IntPtr.Zero && _pxWidth > 0 && _pxHeight > 0)
+        {
+            float cL = x;
+            float cT = y;
+            float cR = x + w;
+            float cB = y + h;
+            if (_activeLogicalClip is { } clip)
+            {
+                cL = Math.Max(cL, clip.X);
+                cT = Math.Max(cT, clip.Y);
+                cR = Math.Min(cR, clip.Right);
+                cB = Math.Min(cB, clip.Bottom);
+            }
+            if (cR <= cL || cB <= cT) return;
+
+            int clipPxL = Math.Clamp((int)MathF.Floor(cL * _dpiScale), 0, _pxWidth);
+            int clipPxT = Math.Clamp((int)MathF.Floor(cT * _dpiScale), 0, _pxHeight);
+            int clipPxR = Math.Clamp((int)MathF.Ceiling(cR * _dpiScale), 0, _pxWidth);
+            int clipPxB = Math.Clamp((int)MathF.Ceiling(cB * _dpiScale), 0, _pxHeight);
+            int boxW = clipPxR - clipPxL;
+            int boxH = clipPxB - clipPxT;
+            if (boxW <= 0 || boxH <= 0) return;
+
+            int pxCount = boxW * boxH;
+            byte[] savedAlpha = ArrayPool<byte>.Shared.Rent(pxCount);
+            uint* dib = (uint*)_bitsPtr;
+            int idx = 0;
+            for (int py = clipPxT; py < clipPxB; py++)
+            {
+                uint* row = dib + py * _pxWidth + clipPxL;
+                for (int px = 0; px < boxW; px++)
+                {
+                    savedAlpha[idx++] = (byte)(row[px] >> 24);
+                }
+            }
+
+            UiColor effective = color;
+            if (effective.A < 255)
+            {
+                int sampleX = clipPxL + boxW / 2;
+                int sampleY = clipPxT + boxH / 2;
+                uint bgPx = dib[sampleY * _pxWidth + sampleX];
+                byte bgA = (byte)(bgPx >> 24);
+                if (bgA == 255)
+                {
+                    byte bgR = (byte)((bgPx >> 16) & 0xFF);
+                    byte bgG = (byte)((bgPx >> 8) & 0xFF);
+                    byte bgB = (byte)(bgPx & 0xFF);
+                    double a = effective.A / 255.0;
+                    effective = UiColor.FromRgb(
+                        (byte)Math.Clamp(Math.Round(bgR + (effective.R - bgR) * a), 0, 255),
+                        (byte)Math.Clamp(Math.Round(bgG + (effective.G - bgG) * a), 0, 255),
+                        (byte)Math.Clamp(Math.Round(bgB + (effective.B - bgB) * a), 0, 255));
+                }
+            }
+
+            IntPtr hdc = IntPtr.Zero;
+            int savedDc = 0;
+            try
+            {
+                if (GdiPlusNative.GdipGetDC(Handle, out hdc) == 0 && hdc != IntPtr.Zero)
+                {
+                    savedDc = GdiPlusNative.SaveDC(hdc);
+                    GdiPlusNative.IntersectClipRect(hdc, clipPxL, clipPxT, clipPxR, clipPxB);
+                    IntPtr hFont = GdiPlusNative.GetGdiClearTypeFont(fontSize * _dpiScale, bold, italic);
+                    if (hFont != IntPtr.Zero) GdiPlusNative.SelectObject(hdc, hFont);
+                    GdiPlusNative.SetBkMode(hdc, 1 /* TRANSPARENT */);
+                    GdiPlusNative.SetTextColor(hdc, effective.ToColorRef());
+
+                    var rc = new GdiPlusNative.RectIntStruct
+                    {
+                        X = (int)MathF.Round(x * _dpiScale),
+                        Y = (int)MathF.Round(y * _dpiScale),
+                        Width = (int)MathF.Round((x + w) * _dpiScale),
+                        Height = (int)MathF.Round((y + h) * _dpiScale)
+                    };
+                    uint dtFlags = GdiPlusNative.BuildDrawTextFlags(hAlign, vAlign, wrap, ellipsis);
+                    GdiPlusNative.DrawTextW(hdc, text, text.Length, ref rc, dtFlags);
+                    GdiPlusNative.RestoreDC(hdc, savedDc);
+                    savedDc = 0;
+                }
+            }
+            finally
+            {
+                if (hdc != IntPtr.Zero)
+                {
+                    if (savedDc != 0) GdiPlusNative.RestoreDC(hdc, savedDc);
+                    GdiPlusNative.GdipReleaseDC(Handle, hdc);
+                }
+            }
+
+            idx = 0;
+            for (int py = clipPxT; py < clipPxB; py++)
+            {
+                uint* row = dib + py * _pxWidth + clipPxL;
+                for (int px = 0; px < boxW; px++)
+                {
+                    byte a0 = savedAlpha[idx++];
+                    if (a0 == 255)
+                    {
+                        row[px] |= 0xFF000000u;
+                    }
+                    else if (a0 == 0)
+                    {
+                        row[px] = 0u;
+                    }
+                    else
+                    {
+                        uint p = row[px];
+                        uint r = Math.Min((p >> 16) & 0xFFu, a0);
+                        uint gCh = Math.Min((p >> 8) & 0xFFu, a0);
+                        uint bCh = Math.Min(p & 0xFFu, a0);
+                        row[px] = ((uint)a0 << 24) | (r << 16) | (gCh << 8) | bCh;
+                    }
+                }
+            }
+            ArrayPool<byte>.Shared.Return(savedAlpha);
+            return;
+        }
+
         IntPtr font = GdiPlusNative.GetFont(fontSize, bold, italic);
         IntPtr fmt = GdiPlusNative.GetStringFormat(hAlign, vAlign, wrap, ellipsis);
         IntPtr brush = GdiPlusNative.GetSolidBrush(color.ToArgb());
@@ -429,6 +596,10 @@ internal readonly struct GdiPlusContext : IDisposable
     public (float Width, float Height) MeasureText(string text, float fontSize, float maxWidth = 1000f, bool bold = false, bool wrap = false)
     {
         if (string.IsNullOrEmpty(text)) return (0f, fontSize * 1.35f);
+        if (_bitsPtr != IntPtr.Zero)
+        {
+            return GdiPlusNative.MeasureGdiClearTypeText(text, fontSize * _dpiScale, maxWidth * _dpiScale, bold, wrap, _dpiScale);
+        }
         IntPtr font = GdiPlusNative.GetFont(fontSize, bold, italic: false);
         IntPtr fmt = GdiPlusNative.GetStringFormat(0, 0, wrap, ellipsis: false);
         if (font == IntPtr.Zero || fmt == IntPtr.Zero) return (0f, fontSize * 1.35f);
@@ -657,7 +828,10 @@ internal static class GdiPlusNative
     private static readonly object InitLock = new();
     private static IntPtr _fontFamily;
     private static IntPtr _reusableBrush;
+    private static IntPtr _measureDc;
+    private static string _gdiFontFace = "Segoe UI";
     private static readonly Dictionary<(int SizeTenths, bool Bold, bool Italic), IntPtr> FontCache = new();
+    private static readonly Dictionary<(int PxHeight, bool Bold, bool Italic), IntPtr> GdiFontCache = new();
     private static readonly Dictionary<(int H, int V, bool Wrap, bool Ellipsis), IntPtr> FormatCache = new();
 
     public static void EnsureStarted()
@@ -670,9 +844,14 @@ internal static class GdiPlusNative
             GdiplusStartup(out _token, ref input, IntPtr.Zero);
 
             GdipCreateFontFamilyFromName("Segoe UI Variable Text", IntPtr.Zero, out _fontFamily);
-            if (_fontFamily == IntPtr.Zero)
+            if (_fontFamily != IntPtr.Zero)
+            {
+                _gdiFontFace = "Segoe UI Variable Text";
+            }
+            else
             {
                 GdipCreateFontFamilyFromName("Segoe UI", IntPtr.Zero, out _fontFamily);
+                _gdiFontFace = "Segoe UI";
             }
             if (_fontFamily == IntPtr.Zero)
             {
@@ -680,6 +859,92 @@ internal static class GdiPlusNative
             }
 
             GdipCreateSolidFill(0xFFFFFFFF, out _reusableBrush);
+            IntPtr refDc = GetDC(IntPtr.Zero);
+            _measureDc = CreateCompatibleDC(refDc);
+            if (refDc != IntPtr.Zero) ReleaseDC(IntPtr.Zero, refDc);
+        }
+    }
+
+    public static IntPtr GetGdiClearTypeFont(float pxSize, bool bold, bool italic)
+    {
+        EnsureStarted();
+        int pxHeight = Math.Max(8, (int)Math.Round(pxSize));
+        var key = (pxHeight, bold, italic);
+        if (GdiFontCache.TryGetValue(key, out IntPtr existing)) return existing;
+
+        int weight = bold ? 600 : 400; // SemiBold / Regular
+        IntPtr hFont = CreateFontW(
+            -pxHeight,
+            0, 0, 0,
+            weight,
+            italic ? 1u : 0u,
+            0, 0,
+            1 /* DEFAULT_CHARSET */,
+            0 /* OUT_DEFAULT_PRECIS */,
+            0 /* CLIP_DEFAULT_PRECIS */,
+            5 /* CLEARTYPE_QUALITY */,
+            0 /* DEFAULT_PITCH | FF_DONTCARE */,
+            _gdiFontFace);
+        if (hFont == IntPtr.Zero)
+        {
+            hFont = CreateFontW(-pxHeight, 0, 0, 0, weight, italic ? 1u : 0u, 0, 0, 1, 0, 0, 5, 0, "Segoe UI");
+        }
+        GdiFontCache[key] = hFont;
+        return hFont;
+    }
+
+    public static uint BuildDrawTextFlags(int hAlign, int vAlign, bool wrap, bool ellipsis)
+    {
+        uint flags = 0x00000800 /* DT_NOPREFIX */;
+        flags |= hAlign switch
+        {
+            1 => 0x00000001u /* DT_CENTER */,
+            2 => 0x00000002u /* DT_RIGHT */,
+            _ => 0x00000000u /* DT_LEFT */
+        };
+        if (wrap)
+        {
+            flags |= 0x00000010u /* DT_WORDBREAK */;
+            if (ellipsis) flags |= 0x00040000u /* DT_WORD_ELLIPSIS */;
+        }
+        else
+        {
+            flags |= 0x00000020u /* DT_SINGLELINE */;
+            flags |= vAlign switch
+            {
+                0 => 0x00000000u /* DT_TOP */,
+                2 => 0x00000008u /* DT_BOTTOM */,
+                _ => 0x00000004u /* DT_VCENTER */
+            };
+            if (ellipsis) flags |= 0x00008000u /* DT_END_ELLIPSIS */;
+        }
+        return flags;
+    }
+
+    public static (float Width, float Height) MeasureGdiClearTypeText(
+        string text, float scaledPxSize, float scaledMaxW, bool bold, bool wrap, float dpiScale)
+    {
+        EnsureStarted();
+        if (_measureDc == IntPtr.Zero) return (0f, scaledPxSize * 1.35f / dpiScale);
+        IntPtr hFont = GetGdiClearTypeFont(scaledPxSize, bold, italic: false);
+        IntPtr old = hFont != IntPtr.Zero ? SelectObject(_measureDc, hFont) : IntPtr.Zero;
+        try
+        {
+            var rc = new RectIntStruct
+            {
+                X = 0,
+                Y = 0,
+                Width = Math.Max(1, (int)Math.Ceiling(scaledMaxW)),
+                Height = 2000
+            };
+            uint flags = 0x00000400u /* DT_CALCRECT */ | 0x00000800u /* DT_NOPREFIX */ |
+                         (wrap ? 0x00000010u : 0x00000020u);
+            DrawTextW(_measureDc, text, text.Length, ref rc, flags);
+            return ((rc.Width - rc.X) / dpiScale, (rc.Height - rc.Y) / dpiScale);
+        }
+        finally
+        {
+            if (old != IntPtr.Zero) SelectObject(_measureDc, old);
         }
     }
 
@@ -1127,6 +1392,37 @@ internal static class GdiPlusNative
     [DllImport("gdi32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool DeleteObject(IntPtr ho);
+
+    [DllImport("gdi32.dll")]
+    public static extern int SaveDC(IntPtr hdc);
+
+    [DllImport("gdi32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool RestoreDC(IntPtr hdc, int nSavedDC);
+
+    [DllImport("gdi32.dll")]
+    public static extern int IntersectClipRect(IntPtr hdc, int left, int top, int right, int bottom);
+
+    [DllImport("gdi32.dll")]
+    public static extern int SetBkMode(IntPtr hdc, int mode);
+
+    [DllImport("gdi32.dll")]
+    public static extern uint SetTextColor(IntPtr hdc, uint color);
+
+    [DllImport("gdi32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr CreateFontW(
+        int cHeight, int cWidth, int cEscapement, int cOrientation, int cWeight,
+        uint bItalic, uint bUnderline, uint bStrikeOut, uint iCharSet,
+        uint iOutPrecision, uint iClipPrecision, uint iQuality, uint iPitchAndFamily, string pszFaceName);
+
+    [DllImport("gdiplus.dll")]
+    public static extern int GdipGetDC(IntPtr graphics, out IntPtr hdc);
+
+    [DllImport("gdiplus.dll")]
+    public static extern int GdipReleaseDC(IntPtr graphics, IntPtr hdc);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern int DrawTextW(IntPtr hdc, string lpchText, int cchText, ref RectIntStruct lprc, uint format);
 
     [DllImport("gdi32.dll")]
     private static extern IntPtr CreateBitmap(int nWidth, int nHeight, uint nPlanes, uint nBitCount, IntPtr lpBits);

@@ -136,12 +136,12 @@ internal sealed class SetupWindow : IDisposable
         float cw = LogicalWidth - OuterMargin * 2f;
         float ch = _logicalHeight - OuterMargin * 2f;
 
-        // Soft drop shadow layers
-        g.FillRoundRect(cx, cy + 4f, cw, ch + 2f, 13f, UiColor.FromArgb(46, 0, 0, 0));
-        g.FillRoundRect(cx - 1f, cy + 2f, cw + 2f, ch + 1f, 13f, UiColor.FromArgb(30, 0, 0, 0));
+        // Smooth feathered shadow layers
+        g.DrawSoftShadow(cx, cy, cw, ch, 12f);
 
         // Chassis
         g.FillRoundRect(cx, cy, cw, ch, 12f, p.ChassisColor);
+        g.DrawLine(cx + 12f, cy + 0.5f, cx + cw - 12f, cy + 0.5f, p.TopSheenColor, 1f);
         g.DrawRoundRect(cx, cy, cw, ch, 12f, p.ChassisBorderColor, 1f);
 
         float x = cx + 20f;
@@ -150,12 +150,12 @@ internal sealed class SetupWindow : IDisposable
 
         // Header badge icon
         g.FillRoundRect(x, y, 38f, 38f, 6f, p.WellColor);
-        g.DrawRoundRect(x, y, 38f, 38f, 6f, p.ChassisBorderColor, 1f);
+        g.DrawRoundRect(x, y, 38f, 38f, 6f, p.ControlBorderColor, 1f);
         g.DrawGlyph(VectorGlyph.Headphones, x + 10f, y + 10f, 18f, p.TextPrimaryColor);
         g.FillRoundRect(x + 29f, y + 4f, 5f, 5f, 1.5f, p.AccentColor);
 
-        g.DrawText("AUXHOP", x + 50f, y + 1f, innerW - 86f, 20f, 14f, p.TextPrimaryColor, bold: true);
-        g.DrawText(_subtitleText, x + 50f, y + 20f, innerW - 86f, 16f, 9.5f, p.TextMutedColor);
+        g.DrawText("AUXHOP", x + 50f, y + 1f, innerW - 86f, 20f, 14.5f, p.TextPrimaryColor, bold: true);
+        g.DrawText(_subtitleText, x + 50f, y + 20f, innerW - 86f, 16f, 10.2f, p.TextMutedColor);
 
         UiWidgets.DrawIconButton(
             g, _hits, "setup.close",
@@ -164,8 +164,7 @@ internal sealed class SetupWindow : IDisposable
             active: false,
             hovered: _hits.HoveredId == "setup.close",
             p,
-            () => Close(true),
-            "Close");
+            () => Close(true));
 
         y += 52f;
 
@@ -174,8 +173,8 @@ internal sealed class SetupWindow : IDisposable
         g.FillRoundRect(x, y, innerW, rackH, 8f, p.RackColor);
         g.DrawRoundRect(x, y, innerW, rackH, 8f, p.BorderColor, 1f);
 
-        g.DrawText("INSTALL TARGET", x + 12f, y + 9f, innerW - 24f, 14f, 8.8f, p.TextMutedColor, bold: true);
-        g.DrawText(InstallerService.DefaultInstallDir, x + 12f, y + 24f, innerW - 24f, 18f, 10.5f, p.TextPrimaryColor);
+        g.DrawText("INSTALL TARGET", x + 12f, y + 9f, innerW - 24f, 14f, 9.5f, p.TextMutedColor, bold: true);
+        g.DrawText(InstallerService.DefaultInstallDir, x + 12f, y + 24f, innerW - 24f, 18f, 11f, p.TextPrimaryColor);
 
         g.DrawLine(x + 1f, y + 48f, x + innerW - 1f, y + 48f, p.DividerColor, 1f);
 

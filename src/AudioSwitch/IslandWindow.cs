@@ -34,13 +34,13 @@ internal sealed partial class IslandWindow : IDisposable
 
     private const double LineWidth = 156;
     private const double LineHeight = 14;
-    private const double PillWidth = 282;
-    private const double PillHeight = 40;
-    private const double ExpandedWidth = 348;
+    private const double PillWidth = 312;
+    private const double PillHeight = 44;
+    private const double ExpandedWidth = 384;
 
-    private const float ShadowPadX = 14f;
-    private const float ShadowPadTop = 4f;
-    private const float ShadowPadBottom = 14f;
+    private const float ShadowPadX = 16f;
+    private const float ShadowPadTop = 6f;
+    private const float ShadowPadBottom = 16f;
 
     private const uint WsPopup = 0x80000000;
     private const uint WsClipChildren = 0x02000000;
@@ -181,6 +181,8 @@ internal sealed partial class IslandWindow : IDisposable
     private SpringValue _springBounce = new() { Value = 1.0, Target = 1.0 };
     private SpringValue _springTabIndex = new() { Value = 0, Target = 0 };
     private SpringValue _springSubTabIndex = new() { Value = 0, Target = 0 };
+    private SpringValue _springPillSlide = new() { Value = 0, Target = 0 };
+    private IslandPage _pillOutgoingPage = IslandPage.Audio;
     private SpringValue _springWinLeft;
     private SpringValue _springWinTop;
     private bool _animateWindowPos;
@@ -531,6 +533,7 @@ internal sealed partial class IslandWindow : IDisposable
         bool bDone = _springBounce.Step(dt, 360, 26);
         bool tabDone = _springTabIndex.Step(dt, 320, 30);
         bool subDone = _springSubTabIndex.Step(dt, 320, 30);
+        bool pillSlideDone = _springPillSlide.Step(dt, 340, 31);
 
         bool posDone = true;
         if (_animateWindowPos)
@@ -555,7 +558,7 @@ internal sealed partial class IslandWindow : IDisposable
 
         Render();
 
-        if (wDone && hDone && gDone && mDone && bDone && tabDone && subDone && posDone)
+        if (wDone && hDone && gDone && mDone && bDone && tabDone && subDone && pillSlideDone && posDone)
         {
             StopSpringLoop();
             if (_state == IslandState.ThinLine)
@@ -644,7 +647,7 @@ internal sealed partial class IslandWindow : IDisposable
         UpdatePillVisuals();
         UpdatePeakSamplerTargets();
         UpdateMeterTimerState();
-        AnimateToTargets(PillWidth, PillHeight, 0.85, 5.0, bounceImpulse: 1.02);
+        AnimateToTargets(PillWidth, PillHeight, 1.0, 6.0, bounceImpulse: 1.02);
         EnsureTopmostNoActivate();
     }
 
@@ -1293,6 +1296,13 @@ internal sealed partial class IslandWindow : IDisposable
         int cur = enabled.IndexOf(_activePage);
         if (cur < 0) cur = 0;
         int next = (cur + dir + enabled.Count) % enabled.Count;
+        if (_state == IslandState.CompactPill)
+        {
+            _pillOutgoingPage = _activePage;
+            _springPillSlide.Value = dir >= 0 ? 1.0 : -1.0;
+            _springPillSlide.Target = 0.0;
+            StartSpringLoop();
+        }
         SelectPage(enabled[next]);
     }
 
