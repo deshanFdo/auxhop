@@ -53,10 +53,10 @@ internal sealed class UpdateService : IDisposable
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cts.CancelAfter(TimeSpan.FromSeconds(10));
 
-            using var resp = await _http.GetAsync(LatestReleaseApi, cts.Token);
+            using var resp = await _http.GetAsync(LatestReleaseApi, cts.Token).ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode) return (false, null);
 
-            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(cts.Token));
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false));
             return (true, ParseRelease(doc.RootElement, CurrentVersion));
         }
         catch
@@ -138,12 +138,13 @@ internal sealed class UpdateService : IDisposable
     {
         string dir = Path.Combine(Path.GetTempPath(), "AuxHop-Update");
         Directory.CreateDirectory(dir);
+        StopStaleStagingProcesses(dir);
         string dest = Path.Combine(dir, info.FileName);
         string part = dest + ".part";
         try { if (File.Exists(dest)) File.Delete(dest); } catch { }
         try { if (File.Exists(part)) File.Delete(part); } catch { }
 
-        using var resp = await _http.GetAsync(info.DownloadUrl, HttpCompletionOption.ResponseHeadersRead, ct);
+        using var resp = await _http.GetAsync(info.DownloadUrl, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
         resp.EnsureSuccessStatusCode();
 
         var finalUri = resp.RequestMessage?.RequestUri;
@@ -157,26 +158,30 @@ internal sealed class UpdateService : IDisposable
         long read = 0;
         int lastPct = -1;
 
-        await using (var src = await resp.Content.ReadAsStreamAsync(ct))
-        await using (var dst = new FileStream(part, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true))
+        var src = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        await using (src.ConfigureAwait(false))
         {
-            var buf = new byte[81920];
-            int n;
-            while ((n = await src.ReadAsync(buf, ct)) > 0)
+            var dst = new FileStream(part, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true);
+            await using (dst.ConfigureAwait(false))
             {
-                await dst.WriteAsync(buf.AsMemory(0, n), ct);
-                sha.TransformBlock(buf, 0, n, null, 0);
-                read += n;
-                if (read > MaxPlausibleSize) throw new InvalidOperationException("Update download is unexpectedly large.");
-
-                int pct = total > 0 ? (int)Math.Min(99, read * 100 / total) : 0;
-                if (pct != lastPct)
+                var buf = new byte[81920];
+                int n;
+                while ((n = await src.ReadAsync(buf, ct).ConfigureAwait(false)) > 0)
                 {
-                    lastPct = pct;
-                    progress.Report(pct);
+                    await dst.WriteAsync(buf.AsMemory(0, n), ct).ConfigureAwait(false);
+                    sha.TransformBlock(buf, 0, n, null, 0);
+                    read += n;
+                    if (read > MaxPlausibleSize) throw new InvalidOperationException("Update download is unexpectedly large.");
+
+                    int pct = total > 0 ? (int)Math.Min(99, read * 100 / total) : 0;
+                    if (pct != lastPct)
+                    {
+                        lastPct = pct;
+                        progress.Report(pct);
+                    }
                 }
+                sha.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
             }
-            sha.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
         }
 
         string actual = Convert.ToHexString(sha.Hash!);
@@ -186,9 +191,44 @@ internal sealed class UpdateService : IDisposable
             throw new InvalidDataException("Downloaded update failed integrity verification and was discarded.");
         }
 
-        File.Move(part, dest, overwrite: true);
+        try
+        {
+            File.Move(part, dest, overwrite: true);
+        }
+        catch (Exception) when (StopStaleStagingProcesses(dir))
+        {
+            File.Move(part, dest, overwrite: true);
+        }
         progress.Report(100);
         return dest;
+    }
+
+    private static bool StopStaleStagingProcesses(string stagingDir)
+    {
+        bool killedAny = false;
+        int myPid = Environment.ProcessId;
+        string prefix = Path.GetFullPath(stagingDir).TrimEnd('\\') + Path.DirectorySeparatorChar;
+        foreach (var proc in System.Diagnostics.Process.GetProcesses())
+        {
+            try
+            {
+                if (proc.Id == myPid) continue;
+                string? path = proc.MainModule?.FileName;
+                if (!string.IsNullOrWhiteSpace(path)
+                    && Path.GetFullPath(path).StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    proc.Kill(entireProcessTree: true);
+                    proc.WaitForExit(1500);
+                    killedAny = true;
+                }
+            }
+            catch { }
+            finally
+            {
+                proc.Dispose();
+            }
+        }
+        return killedAny;
     }
 
     public void Dispose()
