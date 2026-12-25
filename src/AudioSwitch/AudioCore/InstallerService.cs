@@ -18,7 +18,7 @@ internal sealed record InstallOptions(
 internal static class InstallerService
 {
     public const string AppDisplayName = "AuxHop";
-    public const string AppVersion = "1.8.7";
+    public const string AppVersion = "1.8.8";
     public const string PublisherName = "AuxHop Labs";
     public const string RepoUrl = "https://github.com/deshanFdo/auxhop";
 
@@ -94,6 +94,26 @@ internal static class InstallerService
             }
         }
         return best;
+    }
+
+    public static bool IsPortableMode(string[]? args = null)
+    {
+        if (args != null && args.Any(a => a.Equals("--portable", StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+
+        try
+        {
+            string? exeDir = Path.GetDirectoryName(Environment.ProcessPath);
+            if (!string.IsNullOrWhiteSpace(exeDir) && File.Exists(Path.Combine(exeDir, "auxhop.portable")))
+            {
+                return true;
+            }
+        }
+        catch { }
+
+        return false;
     }
 
     public static bool IsLaunchedAsSetup(string[] args)

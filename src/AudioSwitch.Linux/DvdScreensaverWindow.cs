@@ -148,6 +148,18 @@ internal sealed class DvdScreensaverWindow : Window
         Color.FromRgb(168, 85, 247)
     ];
 
+    private static readonly SolidColorBrush[] DvdPaletteBrushes = BuildPaletteBrushes();
+
+    private static SolidColorBrush[] BuildPaletteBrushes()
+    {
+        var arr = new SolidColorBrush[DvdPalette.Length];
+        for (int i = 0; i < DvdPalette.Length; i++)
+        {
+            arr[i] = new SolidColorBrush(DvdPalette[i]);
+        }
+        return arr;
+    }
+
     private const double BaseLogoWidth = 178.0;
     private const double BaseLogoHeight = 88.0;
     private const long GracePeriodMs = 280;
@@ -335,6 +347,8 @@ internal sealed class DvdScreensaverWindow : Window
         }
     }
 
+    private double _lastBadgeOpacity = -1.0;
+
     private void OnTick()
     {
         double now = _clock.Elapsed.TotalSeconds;
@@ -347,16 +361,21 @@ internal sealed class DvdScreensaverWindow : Window
         if (cornerHit) _cornerFlashRemainingSec = 1.4;
         else if (_cornerFlashRemainingSec > 0) _cornerFlashRemainingSec = Math.Max(0, _cornerFlashRemainingSec - dt);
 
-        _cornerBadge.Opacity = _cornerFlashRemainingSec > 0
+        double targetOpacity = _cornerFlashRemainingSec > 0
             ? Math.Min(1.0, _cornerFlashRemainingSec / 0.5)
             : 0.0;
+        if (Math.Abs(targetOpacity - _lastBadgeOpacity) > 0.002)
+        {
+            _lastBadgeOpacity = targetOpacity;
+            _cornerBadge.Opacity = targetOpacity;
+        }
 
         UpdateVisualPositions();
     }
 
     private void ApplyCurrentColor()
     {
-        var brush = new SolidColorBrush(DvdPalette[_physics.ColorIndex % DvdPalette.Length]);
+        var brush = DvdPaletteBrushes[_physics.ColorIndex % DvdPaletteBrushes.Length];
         _dvdTitleText.Foreground = brush;
         _discOuter.Fill = brush;
         _videoLabelText.Foreground = brush;

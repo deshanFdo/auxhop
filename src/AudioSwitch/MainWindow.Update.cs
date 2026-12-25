@@ -8,15 +8,15 @@ namespace AudioSwitch;
 /// <summary>One-click in-app updater UI (Audio home pill + manual Check card in Customize). No polling timers.</summary>
 public partial class MainWindow
 {
-    private static readonly TimeSpan UpdateCheckInterval = TimeSpan.FromHours(6);
-
-    private readonly UpdateService _updater = new();
+    private UpdateService? _updater;
     private UpdateInfo? _pendingUpdate;
     private bool _updateCheckInFlight;
     private bool _updateInstalling;
     private string? _lastCheckSummary;
 
-    private async Task MaybeCheckForUpdateAsync(int startDelayMs = 0, bool force = false)
+    private UpdateService GetOrCreateUpdater() => _updater ??= new UpdateService();
+
+    private async Task CheckForUpdateManuallyAsync()
     {
         if (!UpdateService.IsUpdateSupported)
         {
@@ -25,30 +25,19 @@ public partial class MainWindow
         }
         if (_updateCheckInFlight || _updateInstalling) return;
 
-        if (!force && _pendingUpdate != null)
+        if (_pendingUpdate != null)
         {
             ShowUpdatePill();
             return;
         }
 
-        if (!force && DateTime.UtcNow - _settings.LastUpdateCheckUtc < UpdateCheckInterval)
-        {
-            SyncCustomizeUpdateCard();
-            return;
-        }
-
         _updateCheckInFlight = true;
-        if (force)
-        {
-            CheckUpdatesBtn.IsEnabled = false;
-            CustomizeUpdateStatus.Text = "Checking GitHub Releases\u2026";
-        }
+        CheckUpdatesBtn.IsEnabled = false;
+        CustomizeUpdateStatus.Text = "Checking GitHub Releases\u2026";
 
         try
         {
-            if (startDelayMs > 0) await Task.Delay(startDelayMs);
-
-            var (reached, update) = await _updater.CheckAsync(CancellationToken.None);
+            var (reached, update) = await GetOrCreateUpdater().CheckAsync(CancellationToken.None);
             if (reached)
             {
                 _settings.LastUpdateCheckUtc = DateTime.UtcNow;
@@ -57,7 +46,7 @@ public partial class MainWindow
                     ? $"Up to date (v{UpdateService.CurrentVersion})"
                     : $"New release ready: v{update.Version}";
             }
-            else if (force)
+            else
             {
                 _lastCheckSummary = "Couldn't reach GitHub Releases. Try again.";
             }
@@ -94,7 +83,7 @@ public partial class MainWindow
             return;
         }
 
-        CustomizeUpdateStatus.Text = _lastCheckSummary ?? "Checks automatically every 6h";
+        CustomizeUpdateStatus.Text = _lastCheckSummary ?? "Manual check only (zero background WiFi)";
         CheckUpdatesBtn.Content = "Check";
         CheckUpdatesBtn.IsEnabled = !_updateCheckInFlight;
     }
@@ -127,7 +116,7 @@ public partial class MainWindow
         }
         else
         {
-            await MaybeCheckForUpdateAsync(force: true);
+            await CheckForUpdateManuallyAsync();
         }
     }
 
@@ -161,7 +150,7 @@ public partial class MainWindow
                 CustomizeUpdateProgressFill.Width = Math.Max(0, CustomizeUpdateProgressTrack.ActualWidth * pct / 100.0);
             });
 
-            string staged = await _updater.DownloadAsync(info, progress, CancellationToken.None);
+            string staged = await GetOrCreateUpdater().DownloadAsync(info, progress, CancellationToken.None);
 
             UpdatePillSub.Text = "Verified. Installing and restarting\u2026";
             CustomizeUpdateStatus.Text = "Verified. Restarting\u2026";

@@ -65,7 +65,8 @@ public partial class App : System.Windows.Application
         }
 
         bool isSmokeTest = e.Args.Any(a => a.Equals("--smoke-test", StringComparison.OrdinalIgnoreCase));
-        bool isDevBuildRun = isSmokeTest || InstallerService.IsDevOrBuildPath(Environment.ProcessPath);
+        bool isPortable = InstallerService.IsPortableMode(e.Args);
+        bool isDevBuildRun = isSmokeTest || isPortable || InstallerService.IsDevOrBuildPath(Environment.ProcessPath);
 
         bool isUpdatedLaunch = e.Args.Any(a =>
             a.Equals("--updated", StringComparison.OrdinalIgnoreCase)
@@ -88,7 +89,7 @@ public partial class App : System.Windows.Application
             return;
         }
 
-        if (!isSmokeTest && !InstallerService.VerifyInstalledBinaryIntegrity())
+        if (!isSmokeTest && !isPortable && !InstallerService.VerifyInstalledBinaryIntegrity())
         {
             var res = System.Windows.MessageBox.Show(
                 "AuxHop detected that its installed binary was modified outside the installer (SHA-256 / DPAPI seal mismatch).\n\n" +
@@ -179,7 +180,7 @@ public partial class App : System.Windows.Application
             }
         }
 
-        if (InstallerService.IsLaunchedAsSetup(e.Args))
+        if (!isPortable && InstallerService.IsLaunchedAsSetup(e.Args))
         {
             base.OnStartup(e);
             var setupSettings = IslandSettings.Load();
@@ -272,10 +273,17 @@ public partial class App : System.Windows.Application
         MainWindow = window;
         window.Show();
 
-        if (!isSmokeTest)
+        if (isSmokeTest)
         {
-            StartWakeListener(window);
+            AttachConsole(-1);
+            await Task.Delay(700);
+            Console.WriteLine($"AuxHop v{currentVersion} smoke-test ok (portable={isPortable})");
+            Console.Out.Flush();
+            Shutdown(0);
+            return;
         }
+
+        StartWakeListener(window);
     }
 
     internal void ReleaseInstanceMutexForHandoff()
@@ -376,7 +384,7 @@ public partial class App : System.Windows.Application
                 $"Muted={ep.IsMuted} | Vol={ep.VolumePercent}% | Enum={ep.EnumeratorName} | FF={ep.FormFactor}");
         }
 
-        var btBats = SystemStatusService.ReadBluetoothBatteries();
+        var btBats = SystemStatusService.ReadBluetoothBatteries(forceRefresh: true);
         Console.WriteLine($"Detected {btBats.Count} Bluetooth batteries:");
         foreach (var b in btBats)
         {

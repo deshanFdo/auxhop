@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace AudioSwitch.Linux.LinuxCore;
 
@@ -37,13 +38,6 @@ internal sealed class LinuxSettings
     public int? CustomPosY { get; set; }
     public Dictionary<string, int> DisplayBrightnessLevels { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
-    private static readonly JsonSerializerOptions SafeJsonOptions = new()
-    {
-        MaxDepth = 16,
-        AllowTrailingCommas = false,
-        ReadCommentHandling = JsonCommentHandling.Disallow
-    };
-
     private void Normalize()
     {
         SyncDelayMs = Math.Clamp(SyncDelayMs, 0, 350);
@@ -70,7 +64,7 @@ internal sealed class LinuxSettings
         byte[] blob = File.ReadAllBytes(path);
         byte[]? plain = DecryptWithAad(key, blob, AssociatedData);
         if (plain == null) return null;
-        var loaded = JsonSerializer.Deserialize<LinuxSettings>(plain, SafeJsonOptions);
+        var loaded = JsonSerializer.Deserialize(plain, LinuxSettingsJsonContext.Default.LinuxSettings);
         loaded?.Normalize();
         return loaded;
     }
@@ -123,7 +117,7 @@ internal sealed class LinuxSettings
         {
             Normalize();
             Directory.CreateDirectory(ConfigDir);
-            byte[] plain = JsonSerializer.SerializeToUtf8Bytes(this);
+            byte[] plain = JsonSerializer.SerializeToUtf8Bytes(this, LinuxSettingsJsonContext.Default.LinuxSettings);
             byte[] output = EncryptWithAad(GetOrCreateKey(), plain, AssociatedData);
             File.WriteAllBytes(tempPath, output);
             RestrictOwnerOnly(tempPath, readOnly: false);
@@ -205,4 +199,13 @@ internal sealed class LinuxSettings
             catch { }
         }
     }
+}
+
+[JsonSourceGenerationOptions(
+    MaxDepth = 16,
+    ReadCommentHandling = JsonCommentHandling.Disallow,
+    AllowTrailingCommas = false)]
+[JsonSerializable(typeof(LinuxSettings))]
+internal partial class LinuxSettingsJsonContext : JsonSerializerContext
+{
 }

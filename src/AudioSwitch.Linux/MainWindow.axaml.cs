@@ -175,7 +175,11 @@ public partial class MainWindow : Window
         };
 
         _mpris.MediaUpdated += snap => Dispatcher.UIThread.Post(() => ApplyMediaSnapshot(snap));
-        _audio.AudioStateChanged += () => Dispatcher.UIThread.Post(RefreshDevices);
+        _audio.AudioStateChanged += () => Dispatcher.UIThread.Post(() =>
+        {
+            LinuxTelemetryService.InvalidateBluetoothBatteryCache();
+            RefreshDevices();
+        });
 
         Opened += (_, _) =>
         {
@@ -191,7 +195,7 @@ public partial class MainWindow : Window
             _isUpdatingUi = false;
 
             var ver = typeof(MainWindow).Assembly.GetName().Version;
-            string verLabel = ver is { Major: > 0 } ? $"{ver.Major}.{ver.Minor}.{Math.Max(0, ver.Build)}" : "1.8.7";
+            string verLabel = ver is { Major: > 0 } ? $"{ver.Major}.{ver.Minor}.{Math.Max(0, ver.Build)}" : "1.8.8";
             StatusBanner.Text = $"AuxHop Linux v{verLabel}";
 
             if (_settings.ShowScreenBrightness)
@@ -475,7 +479,7 @@ public partial class MainWindow : Window
         else
         {
             RefreshDevices();
-            if (next == IslandState.ExpandedDeck)
+            if (next == IslandState.ExpandedDeck && _page == IslandPage.Battery)
             {
                 RefreshTelemetry();
                 _telemetryTimer.Start();
@@ -531,11 +535,19 @@ public partial class MainWindow : Window
         if (page == IslandPage.Battery)
         {
             RefreshTelemetry();
+            if (_state == IslandState.ExpandedDeck && !_telemetryTimer.IsEnabled)
+            {
+                _telemetryTimer.Start();
+            }
             if (_settings.ShowScreenBrightness)
             {
                 _hasRestoredBrightnessOnBoot = true;
                 _ = RefreshDisplaysBrightnessAsync(restoreSaved: true);
             }
+        }
+        else if (_telemetryTimer.IsEnabled)
+        {
+            _telemetryTimer.Stop();
         }
     }
 

@@ -9,10 +9,8 @@ namespace AudioSwitch;
 /// <summary>Two-stage inline lyrics panel with SMTC album matching, LRC offset support, -0.5s/+0.5s sync nudge, and Next match cycling.</summary>
 public partial class MainWindow
 {
-    private readonly LyricsService _lyrics = new();
+    private LyricsService? _lyrics;
     private CancellationTokenSource? _lyricsCts;
-    private CancellationTokenSource? _lyricsPrewarmCts;
-    private string _lyricsPrewarmKey = string.Empty;
     private bool _lyricsOpen;
     private bool _lyricsSearchBarPinned;
     private string _lyricsLoadedKey = string.Empty;
@@ -22,6 +20,8 @@ public partial class MainWindow
     private readonly Dictionary<string, int> _lyricsOffsetsMs = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<TextBlock> _lyricBlocks = new();
     private int _lyricsActiveIndex = -1;
+
+    private LyricsService GetOrCreateLyricsService() => _lyrics ??= new LyricsService();
 
     private string CurrentLyricsOffsetKey()
         => _lastMedia.HasSession ? LyricsService.TrackKey(_lastMedia.Title, _lastMedia.Artist) : _lyricsLoadedKey;
@@ -188,34 +188,9 @@ public partial class MainWindow
         _ = RunInAppWebLyricsSearchAsync();
     }
 
-    private void PrewarmLyricsIfOnMediaTab()
-    {
-        if (_lyricsOpen
-            || _state != IslandState.ExpandedDeck
-            || _activePage != IslandPage.Media
-            || !_lastMedia.HasSession
-            || string.IsNullOrWhiteSpace(_lastMedia.Title))
-        {
-            return;
-        }
-
-        string key = LyricsService.TrackKey(_lastMedia.Title, _lastMedia.Artist, _lastMedia.Album);
-        if (key == _lyricsPrewarmKey) return;
-        _lyricsPrewarmKey = key;
-
-        _lyricsPrewarmCts?.Cancel();
-        var cts = new CancellationTokenSource();
-        _lyricsPrewarmCts = cts;
-        _ = _lyrics.PrewarmExactAsync(_lastMedia.Title, _lastMedia.Artist, _lastMedia.Duration, cts.Token, _lastMedia.Album);
-    }
-
     private void OnLyricsMediaChanged(MediaSessionSnapshot snap)
     {
-        if (!_lyricsOpen)
-        {
-            PrewarmLyricsIfOnMediaTab();
-            return;
-        }
+        if (!_lyricsOpen) return;
 
         string key = snap.HasSession ? LyricsService.TrackKey(snap.Title, snap.Artist, snap.Album) : string.Empty;
         if (key != _lyricsLoadedKey)
@@ -258,7 +233,7 @@ public partial class MainWindow
 
         try
         {
-            var result = await _lyrics.GetExactAsync(snap.Title, snap.Artist, snap.Duration, cts.Token, snap.Album);
+            var result = await GetOrCreateLyricsService().GetExactAsync(snap.Title, snap.Artist, snap.Duration, cts.Token, snap.Album);
             if (cts.IsCancellationRequested || key != _lyricsLoadedKey) return;
 
             ApplyLyricsResult(result, showWebFallbackButton: !result.Found);
@@ -297,7 +272,7 @@ public partial class MainWindow
 
         try
         {
-            var result = await _lyrics.SearchWebAsync(snap.Title, snap.Artist, snap.Duration, cts.Token, snap.Album);
+            var result = await GetOrCreateLyricsService().SearchWebAsync(snap.Title, snap.Artist, snap.Duration, cts.Token, snap.Album);
             if (cts.IsCancellationRequested || _lyricsLoadedKey != requestKey) return;
 
             ApplyLyricsResult(result, keepSearchBarOpen: !result.Found, showWebFallbackButton: false);
@@ -347,7 +322,7 @@ public partial class MainWindow
 
         try
         {
-            var result = await _lyrics.SearchCustomAsync(query, _lastMedia.Duration, cts.Token);
+            var result = await GetOrCreateLyricsService().SearchCustomAsync(query, _lastMedia.Duration, cts.Token);
             if (cts.IsCancellationRequested || _lyricsLoadedKey != requestKey) return;
 
             ApplyLyricsResult(result, keepSearchBarOpen: !result.Found, showWebFallbackButton: false);

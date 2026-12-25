@@ -52,19 +52,6 @@ internal sealed class IslandSettings
     public AccentPreset Accent { get; set; } = AccentPreset.Vermilion;
     public Dictionary<string, int> DisplayBrightnessLevels { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
-    private static readonly JsonSerializerOptions SafeJsonOptions = new()
-    {
-        MaxDepth = 16,
-        AllowTrailingCommas = false,
-        ReadCommentHandling = JsonCommentHandling.Disallow,
-        Converters = { new JsonStringEnumConverter() }
-    };
-
-    private static readonly JsonSerializerOptions WriteJsonOptions = new()
-    {
-        Converters = { new JsonStringEnumConverter() }
-    };
-
     private void Normalize()
     {
         var clean = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
@@ -87,7 +74,7 @@ internal sealed class IslandSettings
         byte[] protectedBytes = File.ReadAllBytes(path);
         byte[]? plain = UnprotectBytes(protectedBytes);
         if (plain == null) return null;
-        var loaded = JsonSerializer.Deserialize<IslandSettings>(plain, SafeJsonOptions);
+        var loaded = JsonSerializer.Deserialize(plain, IslandSettingsJsonContext.Default.IslandSettings);
         loaded?.Normalize();
         return loaded;
     }
@@ -123,7 +110,7 @@ internal sealed class IslandSettings
             if (File.Exists(LegacyPlainPath))
             {
                 string json = File.ReadAllText(LegacyPlainPath, Encoding.UTF8);
-                var migrated = JsonSerializer.Deserialize<IslandSettings>(json, SafeJsonOptions) ?? new IslandSettings();
+                var migrated = JsonSerializer.Deserialize(json, IslandSettingsJsonContext.Default.IslandSettings) ?? new IslandSettings();
                 migrated.Normalize();
                 migrated.Save();
                 return migrated;
@@ -143,7 +130,7 @@ internal sealed class IslandSettings
         {
             Normalize();
             Directory.CreateDirectory(SettingsDir);
-            byte[] plain = JsonSerializer.SerializeToUtf8Bytes(this, WriteJsonOptions);
+            byte[] plain = JsonSerializer.SerializeToUtf8Bytes(this, IslandSettingsJsonContext.Default.IslandSettings);
             byte[]? protectedBytes = ProtectBytes(plain);
             if (protectedBytes != null)
             {
@@ -242,4 +229,14 @@ internal sealed class IslandSettings
 
     [DllImport("kernel32.dll")]
     private static extern IntPtr LocalFree(IntPtr hMem);
+}
+
+[JsonSourceGenerationOptions(
+    UseStringEnumConverter = true,
+    MaxDepth = 16,
+    ReadCommentHandling = JsonCommentHandling.Disallow,
+    AllowTrailingCommas = false)]
+[JsonSerializable(typeof(IslandSettings))]
+internal partial class IslandSettingsJsonContext : JsonSerializerContext
+{
 }
