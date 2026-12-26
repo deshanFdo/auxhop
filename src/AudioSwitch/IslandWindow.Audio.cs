@@ -70,9 +70,6 @@ internal sealed partial class IslandWindow
         });
     }
 
-    private bool ShouldStayVisible()
-        => _lastMedia.HasSession && _lastMedia.IsPlaying;
-
     private void UpdateMeterTimerState()
     {
         bool needMeter = _isVisible && (
@@ -168,7 +165,7 @@ internal sealed partial class IslandWindow
         _pillVolumeHudText = null;
         bool wasPeek = _isPillVolumePeek;
         _isPillVolumePeek = false;
-        if (collapseIfPeek && wasPeek && !ShouldStayVisible() && _state == IslandState.CompactPill)
+        if (collapseIfPeek && wasPeek && _state == IslandState.CompactPill && !_pillPressTracking && !IsCursorOverShell())
         {
             CollapseToThinLine();
         }

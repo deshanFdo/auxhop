@@ -145,6 +145,7 @@ internal sealed partial class IslandWindow : IDisposable
 
     private readonly UiTimer _meterTimer = new() { IntervalMs = 50 };
     private readonly UiTimer _collapseTimer = new() { IntervalMs = 280 };
+    private readonly UiTimer _hoverRevealTimer = new() { IntervalMs = 120 };
     private readonly UiTimer _refreshDebounceTimer = new() { IntervalMs = 240 };
     private readonly UiTimer _telemetryTimer = new() { IntervalMs = 2500 };
     private readonly UiTimer _mediaProgressTimer = new() { IntervalMs = 250 };
@@ -209,6 +210,7 @@ internal sealed partial class IslandWindow : IDisposable
     private long _lastWheelSwipeTicks;
     private long _lastWorkingSetTrimTicks;
     private long _revealReadyTicks;
+    private long _collapseCooldownUntilTicks;
 
     private UiHitRegion? _capturedSlider;
     private double _capturedSliderRatio;
@@ -354,9 +356,29 @@ internal sealed partial class IslandWindow : IDisposable
         _collapseTimer.Tick += (_, _) =>
         {
             _collapseTimer.Stop();
-            if (_state != IslandState.ThinLine && !_isDragging && !_isPinnedOpen && _capturedSlider == null && NativePopupMenuWindow.ActivePopup == null && !_lyricsEdit.IsVisible)
+            if (_state != IslandState.ThinLine
+                && !_isDragging
+                && !_isPinnedOpen
+                && _capturedSlider == null
+                && !_pillPressTracking
+                && !(_state == IslandState.CompactPill && _isPillVolumePeek)
+                && NativePopupMenuWindow.ActivePopup == null
+                && !_lyricsEdit.IsVisible
+                && (!_trackingMouseLeave || !IsCursorOverShell()))
             {
                 CollapseToThinLine();
+            }
+        };
+
+        _hoverRevealTimer.Tick += (_, _) =>
+        {
+            _hoverRevealTimer.Stop();
+            if (_state == IslandState.ThinLine
+                && _isVisible
+                && Environment.TickCount64 >= _collapseCooldownUntilTicks
+                && IsCursorInsideThinLineBar())
+            {
+                RevealCompactPill();
             }
         };
 
@@ -647,6 +669,7 @@ internal sealed partial class IslandWindow : IDisposable
     private void RevealCompactPill()
     {
         if (_state == IslandState.ExpandedDeck) return;
+        _hoverRevealTimer.Stop();
         _lyricsEdit.Hide();
         bool wasLine = _state == IslandState.ThinLine;
         _state = IslandState.CompactPill;
@@ -659,6 +682,16 @@ internal sealed partial class IslandWindow : IDisposable
         UpdateMeterTimerState();
         AnimateToTargets(PillWidth, PillHeight, 1.0, 6.0, bounceImpulse: 1.02);
         EnsureTopmostNoActivate();
+
+        if (!_isPillVolumePeek && !_pillPressTracking && !IsCursorOverShell())
+        {
+            _collapseTimer.Stop();
+            _collapseTimer.Start();
+        }
+        else
+        {
+            _collapseTimer.Stop();
+        }
     }
 
     private void ExpandToDeck()
@@ -668,7 +701,11 @@ internal sealed partial class IslandWindow : IDisposable
             _isVisible = true;
             ShowWindow(_hwnd, 8);
         }
+        _hoverRevealTimer.Stop();
         _collapseTimer.Stop();
+        _pillVolumeHudTimer.Stop();
+        _isPillVolumePeek = false;
+        _pillVolumeHudText = null;
         _state = IslandState.ExpandedDeck;
         EnsureNoActivateClearedForEdit();
         UpdatePageUiAfterSwitch(animateIndicator: false);
@@ -693,6 +730,12 @@ internal sealed partial class IslandWindow : IDisposable
 
     private void CollapseToThinLine()
     {
+        _hoverRevealTimer.Stop();
+        _collapseTimer.Stop();
+        _pillVolumeHudTimer.Stop();
+        _isPillVolumePeek = false;
+        _pillVolumeHudText = null;
+        _collapseCooldownUntilTicks = Environment.TickCount64 + 450;
         _lyricsEdit.Hide();
         _popupMenu.Hide();
         RestoreNoActivateStyle();
@@ -762,6 +805,7 @@ internal sealed partial class IslandWindow : IDisposable
     {
         _lyricsEdit.Hide();
         _popupMenu.Hide();
+        _hoverRevealTimer.Stop();
         _collapseTimer.Stop();
         _meterTimer.Stop();
         _telemetryTimer.Stop();
@@ -881,12 +925,18 @@ internal sealed partial class IslandWindow : IDisposable
 
             case WmMouseLeave:
                 _trackingMouseLeave = false;
+                _hoverRevealTimer.Stop();
                 if (_capturedSlider == null)
                 {
                     _hits.HoveredId = null;
                     _isHoveringMediaScrubber = false;
                     if ((_state == IslandState.CompactPill || _state == IslandState.ExpandedDeck)
-                        && !_isDragging && !_isPinnedOpen && NativePopupMenuWindow.ActivePopup == null && !_lyricsEdit.IsVisible)
+                        && !_isDragging
+                        && !_isPinnedOpen
+                        && !_pillPressTracking
+                        && !(_state == IslandState.CompactPill && _isPillVolumePeek)
+                        && NativePopupMenuWindow.ActivePopup == null
+                        && !_lyricsEdit.IsVisible)
                     {
                         _collapseTimer.Stop();
                         _collapseTimer.Start();
@@ -1050,7 +1100,19 @@ internal sealed partial class IslandWindow : IDisposable
         if (_state == IslandState.ThinLine)
         {
             _collapseTimer.Stop();
-            RevealCompactPill();
+            bool inBar = lx >= ShadowPadX
+                         && lx <= ShadowPadX + LineWidth
+                         && ly >= ShadowPadTop
+                         && ly <= ShadowPadTop + LineHeight;
+            if (!inBar || Environment.TickCount64 < _collapseCooldownUntilTicks)
+            {
+                _hoverRevealTimer.Stop();
+                return;
+            }
+            if (!_hoverRevealTimer.IsEnabled)
+            {
+                _hoverRevealTimer.Start();
+            }
             return;
         }
 
@@ -1475,6 +1537,26 @@ internal sealed partial class IslandWindow : IDisposable
         {
             DestroyWindow(_hwnd);
         }
+    }
+
+    private bool IsCursorInsideThinLineBar()
+    {
+        if (_hwnd == IntPtr.Zero || !_isVisible) return false;
+        GetCursorPos(out PointStruct pt);
+        double lx = pt.x / _dpiScale - _winLeft;
+        double ly = pt.y / _dpiScale - _winTop;
+        return lx >= 0 && lx <= LineWidth && ly >= 0 && ly <= LineHeight;
+    }
+
+    private bool IsCursorOverShell()
+    {
+        if (_hwnd == IntPtr.Zero || !_isVisible) return false;
+        GetCursorPos(out PointStruct pt);
+        double lx = pt.x / _dpiScale - _winLeft;
+        double ly = pt.y / _dpiScale - _winTop;
+        double w = Math.Max(40.0, _springW.Target);
+        double h = Math.Max(14.0, _springH.Target);
+        return lx >= -4 && lx <= w + 4 && ly >= -4 && ly <= h + 4;
     }
 
     private NativeRect GetCurrentMonitorWorkArea(IntPtr hwnd)
