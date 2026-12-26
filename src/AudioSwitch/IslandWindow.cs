@@ -65,6 +65,7 @@ internal sealed partial class IslandWindow : IDisposable
     private const int PbtApmResumeAutomatic = 0x0012;
     private const int PbtApmResumeSuspend = 0x0007;
     private const int WmCtlColorEdit = 0x0133;
+    private const int WmCaptureChanged = 0x0215;
     private const int WmMouseMove = 0x0200;
     private const int WmLButtonDown = 0x0201;
     private const int WmLButtonUp = 0x0202;
@@ -197,9 +198,12 @@ internal sealed partial class IslandWindow : IDisposable
     private bool _dragMoved;
 
     private bool _pillPressTracking;
+    private int _pillPressStartX;
+    private int _pillPressStartY;
     private int _pillPressX;
     private int _pillPressY;
     private float _pillDragOffsetX;
+    private bool _pillSwipedInGesture;
     private bool _swipeTrackingDeck;
     private bool _trackingMouseLeave;
     private long _lastWheelSwipeTicks;
@@ -925,6 +929,13 @@ internal sealed partial class IslandWindow : IDisposable
                 }
                 break;
 
+            case WmCaptureChanged:
+                if (lParam != hwnd)
+                {
+                    ResetPointerGestures();
+                }
+                return IntPtr.Zero;
+
             case WmActivate:
             {
                 int active = (int)wParam & 0xFFFF;
@@ -1014,13 +1025,16 @@ internal sealed partial class IslandWindow : IDisposable
 
         if (_pillPressTracking)
         {
+            if (_pillSwipedInGesture)
+            {
+                return;
+            }
             GetCursorPos(out PointStruct pt);
             double dx = (pt.x - _pillPressX) / _dpiScale;
             if (Math.Abs(dx) > 24)
             {
-                _pillPressTracking = false;
+                _pillSwipedInGesture = true;
                 _pillDragOffsetX = 0f;
-                ReleaseCapture();
                 CyclePage(dx < 0 ? 1 : -1);
                 return;
             }
@@ -1075,13 +1089,12 @@ internal sealed partial class IslandWindow : IDisposable
 
         if (_state == IslandState.CompactPill)
         {
-            var pillHit = _hits.HitTest(lx, ly);
-            if (pillHit != null && pillHit.Kind == HitTargetKind.Button)
-            {
-                return; // Execute on MouseUp
-            }
             _pillPressTracking = true;
+            _pillSwipedInGesture = false;
+            _pillDragOffsetX = 0f;
             GetCursorPos(out PointStruct pt);
+            _pillPressStartX = pt.x;
+            _pillPressStartY = pt.y;
             _pillPressX = pt.x;
             _pillPressY = pt.y;
             SetCapture(hwnd);
@@ -1121,6 +1134,7 @@ internal sealed partial class IslandWindow : IDisposable
                 _swipeTrackingDeck = true;
                 GetCursorPos(out PointStruct pt);
                 _dragStartCursorX = pt.x;
+                _dragStartCursorY = pt.y;
                 SetCapture(hwnd);
             }
         }
@@ -1163,20 +1177,40 @@ internal sealed partial class IslandWindow : IDisposable
             ReleaseCapture();
             GetCursorPos(out PointStruct pt);
             double dx = (pt.x - _dragStartCursorX) / _dpiScale;
+            double dy = (pt.y - _dragStartCursorY) / _dpiScale;
             if (Math.Abs(dx) > 48)
             {
                 int dir = dx < 0 ? 1 : -1;
                 CyclePage(dir);
                 return;
             }
+            if (Math.Abs(dx) > 6 || Math.Abs(dy) > 6)
+            {
+                return;
+            }
         }
 
         if (_pillPressTracking)
         {
+            GetCursorPos(out PointStruct pt);
+            double totalDx = (pt.x - _pillPressStartX) / _dpiScale;
+            double totalDy = (pt.y - _pillPressStartY) / _dpiScale;
+            bool swiped = _pillSwipedInGesture;
             _pillPressTracking = false;
+            _pillSwipedInGesture = false;
             _pillDragOffsetX = 0f;
             ReleaseCapture();
-            if (Environment.TickCount64 >= _revealReadyTicks)
+            if (swiped || Math.Abs(totalDx) > 6 || Math.Abs(totalDy) > 6)
+            {
+                Render();
+                return;
+            }
+            var pillHit = _hits.HitTest(lx, ly);
+            if (pillHit?.OnClick != null)
+            {
+                pillHit.OnClick();
+            }
+            else if (Environment.TickCount64 >= _revealReadyTicks)
             {
                 ExpandToDeck();
             }
@@ -1209,6 +1243,24 @@ internal sealed partial class IslandWindow : IDisposable
                 _lyricsEdit.Hide();
                 Render();
             }
+        }
+    }
+
+    private void ResetPointerGestures()
+    {
+        bool needsRender = Math.Abs(_pillDragOffsetX) > 0.01f || _capturedSlider != null;
+        _isDragging = false;
+        _dragMoved = false;
+        _swipeTrackingDeck = false;
+        _pillPressTracking = false;
+        _pillSwipedInGesture = false;
+        _pillDragOffsetX = 0f;
+        _capturedSlider = null;
+        _hits.ActiveSliderId = null;
+        _isScrubbingMedia = false;
+        if (needsRender)
+        {
+            Render();
         }
     }
 
