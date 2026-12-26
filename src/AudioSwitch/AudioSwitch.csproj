@@ -9,7 +9,7 @@
     <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
     <AssemblyName>AuxHop</AssemblyName>
     <RootNamespace>AudioSwitch</RootNamespace>
-    <Version>1.9.5</Version>
+    <Version>1.9.6</Version>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <InvariantGlobalization>true</InvariantGlobalization>
     <TieredPGO>true</TieredPGO>
