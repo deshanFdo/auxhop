@@ -33,7 +33,8 @@ internal static class AudioLevelHelper
             return 0f;
         }
 
-        float perceptualGain = MathF.Pow(clampedVol, 0.72f);
+        // Gentle perceptual curve keeps the Dynamic Island bars responsive even at low 10-20% volumes.
+        float perceptualGain = MathF.Pow(clampedVol, 0.45f);
         return Math.Clamp(clampedPeak * perceptualGain, 0f, 1f);
     }
 }
@@ -437,15 +438,7 @@ internal sealed class AudioRouterService : IMMNotificationClient, IDisposable
             });
         }
 
-        string shortName = !string.IsNullOrWhiteSpace(adapterName) &&
-                           !friendlyName.Contains(adapterName, StringComparison.OrdinalIgnoreCase)
-            ? friendlyName
-            : deviceDesc;
-
-        if (string.IsNullOrWhiteSpace(shortName))
-        {
-            shortName = friendlyName;
-        }
+        string shortName = BuildCleanShortName(dataFlow, category, friendlyName, deviceDesc, adapterName);
 
         return new AudioEndpointInfo
         {
@@ -465,6 +458,83 @@ internal sealed class AudioRouterService : IMMNotificationClient, IDisposable
             VolumePercent = volumePercent,
             IsMuted = isMuted
         };
+    }
+
+    private static string BuildCleanShortName(
+        EDataFlow dataFlow,
+        AudioCategory category,
+        string friendlyName,
+        string deviceDesc,
+        string adapterName)
+    {
+        if (category == AudioCategory.AuxWired)
+        {
+            return dataFlow == EDataFlow.Capture ? "AUX Mic" : "AUX";
+        }
+        if (category == AudioCategory.BuiltInSpeakers)
+        {
+            return "Speakers";
+        }
+        if (category == AudioCategory.BuiltInMic)
+        {
+            return "Laptop Mic";
+        }
+
+        if (category == AudioCategory.Bluetooth)
+        {
+            string fromFriendly = CleanEndpointDisplayName(friendlyName);
+            if (!string.IsNullOrWhiteSpace(fromFriendly) &&
+                !fromFriendly.Equals("Headphones", StringComparison.OrdinalIgnoreCase) &&
+                !fromFriendly.Equals("Headset", StringComparison.OrdinalIgnoreCase) &&
+                !fromFriendly.Equals("Bluetooth", StringComparison.OrdinalIgnoreCase))
+            {
+                return fromFriendly;
+            }
+
+            string fromAdapter = CleanEndpointDisplayName(adapterName);
+            if (!string.IsNullOrWhiteSpace(fromAdapter) &&
+                !fromAdapter.Contains("Bluetooth", StringComparison.OrdinalIgnoreCase))
+            {
+                return fromAdapter;
+            }
+        }
+
+        string candidate = !string.IsNullOrWhiteSpace(adapterName) &&
+                           !friendlyName.Contains(adapterName, StringComparison.OrdinalIgnoreCase)
+            ? friendlyName
+            : deviceDesc;
+
+        if (string.IsNullOrWhiteSpace(candidate))
+        {
+            candidate = friendlyName;
+        }
+
+        return CleanEndpointDisplayName(candidate);
+    }
+
+    public static string CleanEndpointDisplayName(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+        string s = raw.Trim()
+            .Replace("(Disconnected)", string.Empty, StringComparison.OrdinalIgnoreCase)
+            .Replace("Hands-Free AG Audio", string.Empty, StringComparison.OrdinalIgnoreCase)
+            .Replace("Hands-Free", string.Empty, StringComparison.OrdinalIgnoreCase)
+            .Trim();
+
+        string[] prefixes = ["Headphones (", "Headset (", "Earphones (", "Earbuds (", "Speakers ("];
+        foreach (string prefix in prefixes)
+        {
+            if (s.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && s.EndsWith(')'))
+            {
+                s = s.Substring(prefix.Length, s.Length - prefix.Length - 1).Trim();
+                break;
+            }
+        }
+
+        s = s.Replace(" Stereo", string.Empty, StringComparison.OrdinalIgnoreCase)
+             .Trim(' ', '-', '(', ')');
+
+        return string.IsNullOrWhiteSpace(s) ? raw.Trim() : s;
     }
 
     private static AudioCategory ClassifyEndpoint(
@@ -756,7 +826,9 @@ internal sealed class BackgroundPeakSampler : IDisposable
                 _micPeak = _active ? ReadPeakCached(enumerator, micId, ref cachedMicId, ref cachedMicMeter) : 0f;
 
                 long now = Environment.TickCount64;
-                if (peak > 0.004f)
+                // Check raw pre-fader peak too so low-volume audio (10-20%) triggers sound reactivity reliably.
+                bool audible = !isMuted && volScalar > 0.002f && (rawPeak > 0.002f || peak > 0.002f);
+                if (audible)
                 {
                     Volatile.Write(ref _lastOutAudioTicks, now);
                     if (!_hasRecentOutAudio)

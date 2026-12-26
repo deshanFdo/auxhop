@@ -81,6 +81,7 @@ internal sealed partial class IslandWindow
 
     private void UpdateMediaUi(MediaSessionSnapshot snap)
     {
+        bool wasThinActive = _thinLineAudioActive;
         _lastMedia = snap;
         OnLyricsMediaChanged(snap);
         _musicApp?.SyncAllStates(_settings.HideSpotifyToTray);
@@ -88,7 +89,7 @@ internal sealed partial class IslandWindow
         UpdateMediaProgressState();
         UpdateMeterTimerState();
         UpdatePeakSamplerTargets();
-        if (_state != IslandState.ThinLine)
+        if (_state != IslandState.ThinLine || _thinLineAudioActive != wasThinActive || _thinLineAudioActive)
         {
             Render();
         }

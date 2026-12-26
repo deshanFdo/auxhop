@@ -63,6 +63,10 @@ internal sealed partial class IslandWindow
             UpdatePeakSamplerTargets();
             UpdateMeterTimerState();
             UpdateThinLineSongVisuals();
+            if (_isVisible && (_state == IslandState.ThinLine || _state == IslandState.CompactPill))
+            {
+                Render();
+            }
         });
     }
 
@@ -74,7 +78,7 @@ internal sealed partial class IslandWindow
         bool needMeter = _isVisible && (
             _state == IslandState.ExpandedDeck ||
             _state == IslandState.CompactPill ||
-            (_state == IslandState.ThinLine && (_peakSampler.HasRecentOutAudio || (_lastMedia.HasSession && _lastMedia.IsPlaying))));
+            (_state == IslandState.ThinLine && (_peakSampler.HasRecentOutAudio || (_lastMedia.HasSession && _lastMedia.IsPlaying) || _smoothedOutLevel > 0.005)));
 
         if (needMeter)
         {
@@ -95,12 +99,17 @@ internal sealed partial class IslandWindow
         double rawOut = _peakSampler.LatestOutPeak;
         _smoothedOutLevel = SmoothLevel(_smoothedOutLevel, rawOut);
 
+        double phase = Environment.TickCount64 * 0.011;
+        double level = _smoothedOutLevel;
+        double visualLevel = level > 0.008 ? Math.Max(0.18, level) : 0.0;
+        _eq1 = 0.18 + Math.Min(0.82, visualLevel * (0.76 + 0.20 * Math.Sin(phase)));
+        _eq2 = 0.24 + Math.Min(0.76, Math.Pow(visualLevel, 0.85) * (0.94 + 0.14 * Math.Cos(phase * 1.15)));
+        _eq3 = 0.28 + Math.Min(0.72, visualLevel * (1.06 + 0.16 * Math.Sin(phase * 0.9 + 1.2)));
+        _eq4 = 0.22 + Math.Min(0.78, Math.Pow(visualLevel, 0.90) * (0.90 + 0.15 * Math.Cos(phase * 1.3 + 0.7)));
+        _eq5 = 0.16 + Math.Min(0.84, visualLevel * (0.72 + 0.22 * Math.Sin(phase * 1.05 + 2.1)));
+
         if (_state == IslandState.CompactPill && _activePage == IslandPage.Audio)
         {
-            double level = _smoothedOutLevel;
-            _eq1 = 0.22 + Math.Min(0.78, level * 1.15);
-            _eq2 = 0.28 + Math.Min(0.72, Math.Pow(level, 0.85) * 1.05);
-            _eq3 = 0.20 + Math.Min(0.80, level * 0.92);
             Render();
             return;
         }
@@ -118,9 +127,16 @@ internal sealed partial class IslandWindow
             return;
         }
 
-        if (_state == IslandState.ThinLine && _thinLineAudioActive)
+        if (_state == IslandState.ThinLine)
         {
-            Render();
+            if (_thinLineAudioActive || _smoothedOutLevel > 0.005)
+            {
+                Render();
+            }
+            else
+            {
+                UpdateMeterTimerState();
+            }
         }
     }
 
@@ -186,7 +202,7 @@ internal sealed partial class IslandWindow
             _preferredBtId = _selectedBtEndpoint?.Id;
 
             _auxMicEndpoint = captures.FirstOrDefault(e => e.Category == AudioCategory.AuxWired);
-            _builtInMicEndpoint = captures.FirstOrDefault(e => e.Category == AudioCategory.BuiltInSpeakers);
+            _builtInMicEndpoint = captures.FirstOrDefault(e => e.Category == AudioCategory.BuiltInMic);
             _btMicEndpoints = captures.Where(e => e.Category == AudioCategory.Bluetooth)
                 .OrderByDescending(e => e.IsActive)
                 .ThenBy(e => e.FriendlyName, StringComparer.OrdinalIgnoreCase)
@@ -253,7 +269,7 @@ internal sealed partial class IslandWindow
             ShortLabel = ep.ShortName,
             DisplayLabel = ep.Category switch
             {
-                AudioCategory.AuxWired => "AUX Wired",
+                AudioCategory.AuxWired => "AUX",
                 AudioCategory.BuiltInSpeakers => "Speakers",
                 AudioCategory.Bluetooth => ep.ShortName,
                 _ => ep.ShortName
@@ -338,6 +354,12 @@ internal sealed partial class IslandWindow
             _thinLineRouteColor = _currentAudioAccent;
         }
     }
+
+    private bool IsOutputLiveInCard(AudioEndpointInfo? ep)
+        => ep is { IsActive: true } && !ep.IsMuted && (ep.IsDefaultPlayback || (_mirror.IsRunning && _multiSelectedIds.Contains(ep.Id)));
+
+    private bool IsOutputMirroredTarget(AudioEndpointInfo? ep)
+        => ep is { IsActive: true } && !ep.IsDefaultPlayback && _mirror.IsRunning && _multiSelectedIds.Contains(ep.Id);
 
     private string[] GetOutputMuteTargetsExcluding(string keepId)
     {

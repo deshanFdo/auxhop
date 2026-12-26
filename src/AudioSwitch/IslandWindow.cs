@@ -34,9 +34,9 @@ internal sealed partial class IslandWindow : IDisposable
 
     private const double LineWidth = 156;
     private const double LineHeight = 14;
-    private const double PillWidth = 312;
-    private const double PillHeight = 44;
-    private const double ExpandedWidth = 384;
+    private const double PillWidth = 328;
+    private const double PillHeight = 46;
+    private const double ExpandedWidth = 396;
 
     private const float ShadowPadX = 16f;
     private const float ShadowPadTop = 6f;
@@ -143,7 +143,7 @@ internal sealed partial class IslandWindow : IDisposable
     private readonly Win32AppLoop.WndProcDelegate _wndProc;
 
     private readonly UiTimer _meterTimer = new() { IntervalMs = 50 };
-    private readonly UiTimer _collapseTimer = new() { IntervalMs = 1150 };
+    private readonly UiTimer _collapseTimer = new() { IntervalMs = 280 };
     private readonly UiTimer _refreshDebounceTimer = new() { IntervalMs = 240 };
     private readonly UiTimer _telemetryTimer = new() { IntervalMs = 2500 };
     private readonly UiTimer _mediaProgressTimer = new() { IntervalMs = 250 };
@@ -199,6 +199,7 @@ internal sealed partial class IslandWindow : IDisposable
     private bool _pillPressTracking;
     private int _pillPressX;
     private int _pillPressY;
+    private float _pillDragOffsetX;
     private bool _swipeTrackingDeck;
     private bool _trackingMouseLeave;
     private long _lastWheelSwipeTicks;
@@ -256,6 +257,8 @@ internal sealed partial class IslandWindow : IDisposable
     private double _eq1 = 0.25;
     private double _eq2 = 0.35;
     private double _eq3 = 0.22;
+    private double _eq4 = 0.30;
+    private double _eq5 = 0.20;
 
     // Media & ThinLine reactive state
     private MediaSessionSnapshot _lastMedia = new(false, string.Empty, string.Empty, string.Empty, false, null, TimeSpan.Zero, TimeSpan.Zero, DateTimeOffset.MinValue, 1.0);
@@ -347,7 +350,7 @@ internal sealed partial class IslandWindow : IDisposable
         _collapseTimer.Tick += (_, _) =>
         {
             _collapseTimer.Stop();
-            if (_state != IslandState.ExpandedDeck && !ShouldStayVisible() && !_isDragging && !_isPinnedOpen && NativePopupMenuWindow.ActivePopup == null)
+            if (_state != IslandState.ThinLine && !_isDragging && !_isPinnedOpen && _capturedSlider == null && NativePopupMenuWindow.ActivePopup == null && !_lyricsEdit.IsVisible)
             {
                 CollapseToThinLine();
             }
@@ -389,6 +392,8 @@ internal sealed partial class IslandWindow : IDisposable
         PositionTopCenter();
         SetupTrayIcon();
         RefreshDevices();
+        UpdateThinLineSongVisuals();
+        UpdateMeterTimerState();
         ShowWindow(_hwnd, 8 /* SW_SHOWNA */);
         EnsureTopmostNoActivate();
         Render();
@@ -423,6 +428,7 @@ internal sealed partial class IslandWindow : IDisposable
         await _media.InitializeAsync();
         _media.SetPreferredProvider(_settings.UseYouTubeMusicDefault);
         UpdateThinLineSongVisuals();
+        UpdateMeterTimerState();
         Render();
     }
 
@@ -875,7 +881,8 @@ internal sealed partial class IslandWindow : IDisposable
                 {
                     _hits.HoveredId = null;
                     _isHoveringMediaScrubber = false;
-                    if (_state == IslandState.CompactPill && !ShouldStayVisible() && !_isDragging && !_isPinnedOpen)
+                    if ((_state == IslandState.CompactPill || _state == IslandState.ExpandedDeck)
+                        && !_isDragging && !_isPinnedOpen && NativePopupMenuWindow.ActivePopup == null && !_lyricsEdit.IsVisible)
                     {
                         _collapseTimer.Stop();
                         _collapseTimer.Start();
@@ -1009,12 +1016,21 @@ internal sealed partial class IslandWindow : IDisposable
         {
             GetCursorPos(out PointStruct pt);
             double dx = (pt.x - _pillPressX) / _dpiScale;
-            if (Math.Abs(dx) > 22)
+            if (Math.Abs(dx) > 24)
             {
                 _pillPressTracking = false;
-                ExpandToDeck();
+                _pillDragOffsetX = 0f;
+                ReleaseCapture();
+                CyclePage(dx < 0 ? 1 : -1);
                 return;
             }
+            float clamped = Math.Clamp((float)dx, -22f, 22f);
+            if (Math.Abs(clamped - _pillDragOffsetX) >= 1f)
+            {
+                _pillDragOffsetX = clamped;
+                Render();
+            }
+            return;
         }
 
         if (_state == IslandState.ThinLine)
@@ -1024,7 +1040,7 @@ internal sealed partial class IslandWindow : IDisposable
             return;
         }
 
-        if (_state == IslandState.CompactPill)
+        if (_state == IslandState.CompactPill || _state == IslandState.ExpandedDeck)
         {
             _collapseTimer.Stop();
         }
@@ -1158,6 +1174,7 @@ internal sealed partial class IslandWindow : IDisposable
         if (_pillPressTracking)
         {
             _pillPressTracking = false;
+            _pillDragOffsetX = 0f;
             ReleaseCapture();
             if (Environment.TickCount64 >= _revealReadyTicks)
             {
@@ -1241,47 +1258,49 @@ internal sealed partial class IslandWindow : IDisposable
 
         if (_state == IslandState.CompactPill)
         {
-            AdjustActiveOutputVolume(delta > 0 ? 4 : -4);
+            long now = Environment.TickCount64;
+            if (now - _lastWheelSwipeTicks < 110) return;
+            _lastWheelSwipeTicks = now;
+            CyclePage(delta < 0 ? 1 : -1);
             return;
         }
 
         if (_state != IslandState.ExpandedDeck) return;
 
-        if (_isCustomizing && _customizeViewportRect.Contains(_lastPointerLogicalX, _lastPointerLogicalY))
+        if (_isCustomizing && _customizeMaxScroll > 1f && _customizeViewportRect.Contains(_lastPointerLogicalX, _lastPointerLogicalY))
         {
             _customizeScrollOffset = Math.Clamp(_customizeScrollOffset - delta * 0.25f, 0f, _customizeMaxScroll);
             Render();
             return;
         }
 
-        if (_activePage == IslandPage.Media && _lyricsOpen && _lyricsViewportRect.Contains(_lastPointerLogicalX, _lastPointerLogicalY))
+        if (_activePage == IslandPage.Media && _lyricsOpen && _lyricsMaxScroll > 1f && _lyricsViewportRect.Contains(_lastPointerLogicalX, _lastPointerLogicalY))
         {
             _lyricsScrollOffset = Math.Clamp(_lyricsScrollOffset - delta * 0.25f, 0f, _lyricsMaxScroll);
             Render();
             return;
         }
 
-        if (_activePage == IslandPage.Audio && _activeAudioSubTab == AudioSubTab.Apps && _appsViewportRect.Contains(_lastPointerLogicalX, _lastPointerLogicalY))
+        if (_activePage == IslandPage.Audio && _activeAudioSubTab == AudioSubTab.Apps && _appsMaxScroll > 1f && _appsViewportRect.Contains(_lastPointerLogicalX, _lastPointerLogicalY))
         {
             _appsScrollOffset = Math.Clamp(_appsScrollOffset - delta * 0.25f, 0f, _appsMaxScroll);
             Render();
             return;
         }
 
-        if (_activePage == IslandPage.Battery && _settings.ShowScreenBrightness && _displaysViewportRect.Contains(_lastPointerLogicalX, _lastPointerLogicalY))
+        if (_activePage == IslandPage.Battery && _settings.ShowScreenBrightness && _displaysMaxScroll > 1f && _displaysViewportRect.Contains(_lastPointerLogicalX, _lastPointerLogicalY))
         {
             _displaysScrollOffset = Math.Clamp(_displaysScrollOffset - delta * 0.25f, 0f, _displaysMaxScroll);
             Render();
             return;
         }
 
-        // Scroll page switch only if Shift is held or cursor sits on header
-        if (((long)wParam & 0x0008 /* MK_CONTROL */) != 0 || _lastPointerLogicalY <= ShadowPadTop + 42f)
+        if (!_isCustomizing)
         {
             long now = Environment.TickCount64;
-            if (now - _lastWheelSwipeTicks < 200) return;
+            if (now - _lastWheelSwipeTicks < 110) return;
             _lastWheelSwipeTicks = now;
-            if (!_isCustomizing) CyclePage(delta > 0 ? -1 : 1);
+            CyclePage(delta < 0 ? 1 : -1);
         }
     }
 
@@ -1304,6 +1323,10 @@ internal sealed partial class IslandWindow : IDisposable
             StartSpringLoop();
         }
         SelectPage(enabled[next]);
+        if (_state == IslandState.CompactPill)
+        {
+            Render();
+        }
     }
 
     private static double ComputeSliderRatio(UiRect rect, float lx)
@@ -1374,6 +1397,16 @@ internal sealed partial class IslandWindow : IDisposable
         }
 
         Capture("01_ThinLine", IslandState.ThinLine, IslandPage.Audio, AudioSubTab.Outputs, false, LineWidth);
+        bool prevActive = _thinLineAudioActive;
+        double prevSmooth = _smoothedOutLevel;
+        double[] prevEq = [_eq1, _eq2, _eq3, _eq4, _eq5];
+        _thinLineAudioActive = true;
+        _smoothedOutLevel = 0.74;
+        _eq1 = 0.42; _eq2 = 0.82; _eq3 = 1.0; _eq4 = 0.76; _eq5 = 0.46;
+        Capture("01b_ThinLineActive", IslandState.ThinLine, IslandPage.Audio, AudioSubTab.Outputs, false, LineWidth);
+        _thinLineAudioActive = prevActive;
+        _smoothedOutLevel = prevSmooth;
+        _eq1 = prevEq[0]; _eq2 = prevEq[1]; _eq3 = prevEq[2]; _eq4 = prevEq[3]; _eq5 = prevEq[4];
         Capture("02_CompactPill", IslandState.CompactPill, IslandPage.Audio, AudioSubTab.Outputs, false, PillWidth);
         Capture("03_AudioOutputs", IslandState.ExpandedDeck, IslandPage.Audio, AudioSubTab.Outputs, false, ExpandedWidth);
         Capture("04_AudioMics", IslandState.ExpandedDeck, IslandPage.Audio, AudioSubTab.Mics, false, ExpandedWidth);

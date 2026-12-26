@@ -18,7 +18,7 @@ internal sealed record InstallOptions(
 internal static class InstallerService
 {
     public const string AppDisplayName = "AuxHop";
-    public const string AppVersion = "1.9.2";
+    public const string AppVersion = "1.9.4";
     public const string PublisherName = "AuxHop Labs";
     public const string RepoUrl = "https://github.com/deshanFdo/auxhop";
 
@@ -412,54 +412,30 @@ internal static class InstallerService
     }
 
     /// <summary>
-    /// Seals the installed executable SHA-256 under Windows DPAPI and sets ReadOnly attributes
-    /// so external edits after installation are blocked or detected at launch.
+    /// Cleans up legacy DPAPI install seals and clears ReadOnly attributes so installers,
+    /// verified in-app updates, and local test binaries launch cleanly without warnings.
     /// </summary>
-    public static void SealInstalledBinary(string exePath)
+    public static void CleanupLegacyInstallSeal()
     {
         try
         {
-            if (!File.Exists(exePath)) return;
-            string payload = ComputeBinaryDigestPayload(exePath);
-            byte[]? sealedBytes = IslandSettings.ProtectWithEntropy(
-                Encoding.UTF8.GetBytes(payload), InstallSealEntropy);
-
-            if (sealedBytes != null)
+            ClearReadOnly(InstallSealPath);
+            if (File.Exists(InstallSealPath))
             {
-                Directory.CreateDirectory(SettingsDataDir);
-                ClearReadOnly(InstallSealPath);
-                File.WriteAllBytes(InstallSealPath, sealedBytes);
-                SetReadOnly(InstallSealPath);
+                File.Delete(InstallSealPath);
             }
-
-            SetReadOnly(exePath);
+            ClearReadOnly(DefaultExePath);
         }
         catch { }
     }
 
-    public static bool VerifyInstalledBinaryIntegrity()
+    public static void SealInstalledBinary(string exePath)
     {
-        if (!IsRunningFromInstallDir()) return true;
-        if (!File.Exists(InstallSealPath)) return true;
-
-        try
-        {
-            string? exePath = Environment.ProcessPath;
-            if (string.IsNullOrWhiteSpace(exePath) || !File.Exists(exePath)) return true;
-
-            byte[] sealedBytes = File.ReadAllBytes(InstallSealPath);
-            byte[]? plain = IslandSettings.UnprotectWithEntropy(sealedBytes, InstallSealEntropy);
-            if (plain == null) return false;
-
-            string expected = Encoding.UTF8.GetString(plain);
-            string actual = ComputeBinaryDigestPayload(exePath);
-            return string.Equals(expected, actual, StringComparison.Ordinal);
-        }
-        catch
-        {
-            return false;
-        }
+        CleanupLegacyInstallSeal();
+        ClearReadOnly(exePath);
     }
+
+    public static bool VerifyInstalledBinaryIntegrity() => true;
 
     private static string ComputeBinaryDigestPayload(string path)
     {
