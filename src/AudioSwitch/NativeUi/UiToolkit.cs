@@ -99,7 +99,7 @@ internal sealed class UiHitTracker
     }
 }
 
-/// <summary>Tactile hardware control painters matching AuxHop's design system in pure GDI+.</summary>
+/// <summary>Apple Dynamic Island control painters in native ClearType GDI+.</summary>
 internal static class UiWidgets
 {
     public static void DrawPillToggle(
@@ -114,23 +114,33 @@ internal static class UiWidgets
         Action onToggle,
         bool enabled = true)
     {
-        const float w = 38f;
-        const float h = 20f;
-        UiColor trackBg = isOn ? p.AccentColor : (hovered && enabled ? p.ControlHoverColor : p.ElevatedColor);
-        UiColor trackBorder = isOn ? p.AccentBorderColor : p.ControlBorderColor;
+        const float w = 40f;
+        const float h = 22f;
+        UiColor trackBg = isOn
+            ? p.AccentColor
+            : (hovered && enabled ? p.ControlHoverColor : p.TrackBgColor);
         if (!enabled)
         {
-            trackBg = trackBg.WithAlpha(110);
-            trackBorder = trackBorder.WithAlpha(110);
+            trackBg = trackBg.WithAlpha(105);
         }
 
-        g.FillRoundRect(x, y, w, h, 5f, trackBg);
-        g.DrawRoundRect(x, y, w, h, 5f, trackBorder, 1f);
+        g.FillRoundRect(x, y, w, h, h * 0.5f, trackBg);
+        if (!isOn)
+        {
+            g.DrawRoundRect(x, y, w, h, h * 0.5f, p.ControlBorderColor, 1f);
+        }
 
-        float thumbX = isOn ? x + 22f : x + 3.5f;
-        UiColor thumbColor = isOn ? p.AccentOnTextColor : p.TextSecondaryColor;
-        if (hovered && enabled) thumbColor = thumbColor.WithAlpha(245);
-        g.FillRoundRect(thumbX, y + 3.5f, 12.5f, 13f, 3f, thumbColor);
+        const float knob = 17f;
+        float knobY = y + (h - knob) * 0.5f;
+        float knobX = isOn ? x + w - knob - 2.5f : x + 2.5f;
+        UiColor knobColor = UiColor.FromRgb(0xFF, 0xFF, 0xFF);
+        if (!isOn && p.IsLight) knobColor = UiColor.FromRgb(0xFC, 0xFC, 0xFA);
+        if (!enabled) knobColor = knobColor.WithAlpha(170);
+        g.FillEllipse(knobX, knobY, knob, knob, knobColor);
+        if (p.IsLight && !isOn)
+        {
+            g.DrawEllipse(knobX, knobY, knob, knob, UiColor.FromArgb(40, 0, 0, 0), 1f);
+        }
 
         if (enabled)
         {
@@ -159,21 +169,21 @@ internal static class UiWidgets
         double ratio = Math.Clamp((value - min) / span, 0.0, 1.0);
         float fillW = (float)(w * ratio);
 
-        g.FillRoundRect(x, cy - 2f, w, 4f, 2f, p.TrackBgColor);
+        g.FillRoundRect(x, cy - 2.25f, w, 4.5f, 2.25f, p.TrackBgColor);
         if (fillW > 0.5f)
         {
-            g.FillRoundRect(x, cy - 2f, fillW, 4f, 2f, p.AccentColor);
+            g.FillRoundRect(x, cy - 2.25f, fillW, 4.5f, 2.25f, p.AccentColor);
         }
 
-        float thumbW = isActiveThumb ? 10f : 8f;
-        float thumbH = isActiveThumb ? 16f : 14f;
-        float thumbX = Math.Clamp(x + fillW - thumbW * 0.5f, x, x + w - thumbW);
+        float thumbSize = isActiveThumb ? 14.5f : 12.5f;
+        float thumbX = Math.Clamp(x + fillW - thumbSize * 0.5f, x, x + w - thumbSize);
+        float thumbY = cy - thumbSize * 0.5f;
         if (isActiveThumb)
         {
-            g.FillRoundRect(thumbX - 2f, cy - thumbH * 0.5f - 2f, thumbW + 4f, thumbH + 4f, 4f, p.AccentColor.WithAlpha(65));
+            g.FillEllipse(thumbX - 3f, thumbY - 3f, thumbSize + 6f, thumbSize + 6f, p.AccentColor.WithAlpha(60));
         }
-        g.FillRoundRect(thumbX, cy - thumbH * 0.5f, thumbW, thumbH, 3f, p.TextPrimaryColor);
-        g.DrawRoundRect(thumbX, cy - thumbH * 0.5f, thumbW, thumbH, 3f, p.AccentColor, 1.2f);
+        g.FillEllipse(thumbX, thumbY, thumbSize, thumbSize, UiColor.FromRgb(0xFF, 0xFF, 0xFF));
+        g.DrawEllipse(thumbX, thumbY, thumbSize, thumbSize, p.IsLight ? UiColor.FromArgb(65, 0, 0, 0) : p.AccentColor.WithAlpha(165), 1f);
 
         hits.AddSlider(
             id,
@@ -199,12 +209,15 @@ internal static class UiWidgets
         const float boxSize = 15f;
         float boxY = y + 2f;
         UiColor bg = isChecked ? p.AccentColor : (hovered ? p.ControlHoverColor : p.ElevatedColor);
-        UiColor border = isChecked ? p.AccentBorderColor : (hovered ? p.AccentColor : p.ControlBorderColor);
-        g.FillRoundRect(x, boxY, boxSize, boxSize, 3.5f, bg);
-        g.DrawRoundRect(x, boxY, boxSize, boxSize, 3.5f, border, 1f);
+        UiColor border = isChecked ? p.AccentColor : (hovered ? p.AccentColor.WithAlpha(180) : p.ControlBorderColor);
+        g.FillEllipse(x, boxY, boxSize, boxSize, bg);
+        if (!isChecked || hovered)
+        {
+            g.DrawEllipse(x, boxY, boxSize, boxSize, border, 1f);
+        }
         if (isChecked)
         {
-            g.DrawGlyph(VectorGlyph.Check, x + 1.5f, boxY + 1.5f, boxSize - 3f, p.AccentOnTextColor);
+            g.DrawGlyph(VectorGlyph.Check, x + 2f, boxY + 2f, boxSize - 4f, p.AccentOnTextColor);
         }
 
         g.DrawText(label, x + boxSize + 8f, y, maxW - (boxSize + 8f), 19f, fontSize, hovered ? p.TextPrimaryColor : p.TextSecondaryColor);
@@ -229,11 +242,11 @@ internal static class UiWidgets
         bool enabled = true)
     {
         UiColor bg = accentTint
-            ? (hovered && enabled ? p.AccentBadgeBgColor : p.AccentBadgeBgColor)
-            : (hovered && enabled ? p.ControlHoverColor : p.WellColor);
+            ? (hovered && enabled ? p.AccentColor.WithAlpha(55) : p.AccentBadgeBgColor)
+            : (hovered && enabled ? p.ControlHoverColor : p.ElevatedColor);
         UiColor border = accentTint
-            ? p.AccentColor
-            : (hovered && enabled ? p.SegmentActiveBorderColor : p.ControlBorderColor);
+            ? p.AccentColor.WithAlpha(150)
+            : (hovered && enabled ? p.SegmentActiveBorderColor : UiColor.FromArgb(0, 0, 0, 0));
         UiColor fg = accentTint ? p.AccentColor : p.TextPrimaryColor;
         if (!enabled)
         {
@@ -241,8 +254,12 @@ internal static class UiWidgets
             fg = p.TextMutedColor;
         }
 
-        g.FillRoundRect(x, y, w, h, 5f, bg);
-        g.DrawRoundRect(x, y, w, h, 5f, border, 1f);
+        float r = h * 0.5f;
+        g.FillRoundRect(x, y, w, h, r, bg);
+        if (border.A > 0)
+        {
+            g.DrawRoundRect(x, y, w, h, r, border, 1f);
+        }
 
         if (glyph != VectorGlyph.None && !string.IsNullOrEmpty(text))
         {
@@ -280,19 +297,27 @@ internal static class UiWidgets
         bool active,
         bool hovered,
         ThemePalette p,
-        Action onClick)
+        Action onClick,
+        bool heroCircle = false)
     {
-        UiColor bg = active
-            ? p.AccentBadgeBgColor
-            : (hovered ? p.ControlHoverColor : p.WellColor);
-        UiColor border = active
-            ? p.AccentColor
-            : (hovered ? p.SegmentActiveBorderColor : p.ControlBorderColor);
-        UiColor fg = active ? p.AccentColor : (hovered ? p.TextPrimaryColor : p.TextSecondaryColor);
+        UiColor bg = heroCircle
+            ? (hovered ? p.PlayBtnBgColor.WithAlpha(232) : p.PlayBtnBgColor)
+            : active
+                ? p.AccentBadgeBgColor
+                : (hovered ? p.ControlHoverColor : p.ElevatedColor);
+        UiColor border = !heroCircle && active
+            ? p.AccentColor.WithAlpha(165)
+            : (!heroCircle && hovered ? p.SegmentActiveBorderColor : UiColor.FromArgb(0, 0, 0, 0));
+        UiColor fg = heroCircle
+            ? p.PlayBtnFgColor
+            : (active ? p.AccentColor : (hovered ? p.TextPrimaryColor : p.TextSecondaryColor));
 
-        g.FillRoundRect(x, y, size, size, 5f, bg);
-        g.DrawRoundRect(x, y, size, size, 5f, border, 1f);
-        float gs = Math.Clamp(size * 0.50f, 10f, 16f);
+        g.FillEllipse(x, y, size, size, bg);
+        if (border.A > 0)
+        {
+            g.DrawEllipse(x, y, size, size, border, 1f);
+        }
+        float gs = Math.Clamp(size * 0.46f, 10f, 17f);
         g.DrawGlyph(glyph, x + (size - gs) * 0.5f, y + (size - gs) * 0.5f, gs, fg);
         hits.AddButton(id, new UiRect(x, y, size, size), onClick);
     }
@@ -310,21 +335,24 @@ internal static class UiWidgets
         ThemePalette p,
         Action onOpen)
     {
-        g.FillRoundRect(x, y, w, h, 5f, hovered ? p.ControlHoverColor : p.WellColor);
-        g.DrawRoundRect(x, y, w, h, 5f, hovered ? p.SegmentActiveBorderColor : p.ControlBorderColor, 1f);
-        g.DrawText(label, x + 8f, y, w - 24f, h, 10.4f, p.TextPrimaryColor);
-        g.DrawText("▾", x + w - 17f, y, 13f, h, 10.4f, p.TextMutedColor, hAlign: 1);
+        float r = h * 0.5f;
+        g.FillRoundRect(x, y, w, h, r, hovered ? p.ControlHoverColor : p.ElevatedColor);
+        if (hovered)
+        {
+            g.DrawRoundRect(x, y, w, h, r, p.SegmentActiveBorderColor, 1f);
+        }
+        g.DrawText(label, x + 9f, y, w - 25f, h, 10.2f, p.TextPrimaryColor);
+        g.DrawText("▾", x + w - 18f, y, 13f, h, 10.2f, p.TextMutedColor, hAlign: 1);
         hits.AddButton(id, new UiRect(x, y, w, h), onOpen);
     }
 
     public static void DrawBadge(GdiPlusContext g, float x, float y, string text, ThemePalette p, bool accent = true)
     {
-        float textW = g.MeasureText(text, 8.8f, 120f, bold: true).Width;
-        float w = Math.Max(26f, MathF.Ceiling(textW + 12f));
+        float textW = g.MeasureText(text, 8.6f, 120f, bold: true).Width;
+        float w = Math.Max(28f, MathF.Ceiling(textW + 14f));
         const float h = 15f;
-        g.FillRoundRect(x, y, w, h, 3.5f, accent ? p.AccentBadgeBgColor : p.ElevatedColor);
-        g.DrawRoundRect(x, y, w, h, 3.5f, accent ? p.AccentColor : p.ControlBorderColor, 1f);
-        g.DrawText(text, x, y, w, h, 8.8f, accent ? p.AccentColor : p.TextMutedColor, bold: true, hAlign: 1);
+        g.FillRoundRect(x, y, w, h, h * 0.5f, accent ? p.AccentBadgeBgColor : p.ElevatedColor);
+        g.DrawText(text, x, y, w, h, 8.6f, accent ? p.AccentColor : p.TextMutedColor, bold: true, hAlign: 1);
     }
 
     public static void DrawCircularGauge(

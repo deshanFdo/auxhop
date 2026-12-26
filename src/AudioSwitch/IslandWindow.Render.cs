@@ -35,24 +35,28 @@ internal sealed partial class IslandWindow
             }
             else
             {
-                float radius = _state == IslandState.CompactPill ? 16f : 13f;
+                float radius = _state == IslandState.CompactPill ? sh * 0.5f : 24f;
                 g.DrawSoftShadow(ShadowPadX, ShadowPadTop, sw, sh, radius);
                 g.FillRoundRect(ShadowPadX, ShadowPadTop, sw, sh, radius, p.ChassisColor);
 
                 uint clipState = g.SaveState();
                 g.SetRoundedClip(ShadowPadX, ShadowPadTop, sw, sh, radius);
 
-                if (_state == IslandState.ExpandedDeck && _activePage == IslandPage.Audio && !_isCustomizing)
+                if (_state == IslandState.ExpandedDeck && !_isCustomizing)
                 {
-                    g.FillVerticalGradient2(ShadowPadX, ShadowPadTop, sw, 52f, 0f, _currentAudioAccent.WithAlpha(24), p.ChassisColor.WithAlpha(0));
+                    UiColor topTint = _activePage == IslandPage.Media && _lastMedia.HasSession
+                        ? ResolveSongColor()
+                        : _currentAudioAccent;
+                    g.FillVerticalGradient2(ShadowPadX, ShadowPadTop, sw, 58f, 0f, topTint.WithAlpha(22), p.ChassisColor.WithAlpha(0));
                 }
 
-                g.DrawLine(ShadowPadX + 14f, ShadowPadTop + 0.5f, ShadowPadX + sw - 14f, ShadowPadTop + 0.5f, p.TopSheenColor, 1f);
+                float sheenInset = _state == IslandState.CompactPill ? radius * 0.72f : 22f;
+                g.DrawLine(ShadowPadX + sheenInset, ShadowPadTop + 0.5f, ShadowPadX + sw - sheenInset, ShadowPadTop + 0.5f, p.TopSheenColor, 1f);
 
                 if (_state == IslandState.CompactPill)
                 {
                     // Fade pill copy in smoothly only once the sliding capsule is wide enough so letters never clip/squish mid-slide.
-                    float revealAlpha = (float)Math.Clamp((sw - 236f) / (PillWidth - 236f), 0.0, 1.0);
+                    float revealAlpha = (float)Math.Clamp((sw - 242f) / (PillWidth - 242f), 0.0, 1.0);
                     if (revealAlpha > 0.03f)
                     {
                         float pillX = ShadowPadX + (sw - (float)PillWidth) * 0.5f;
@@ -78,23 +82,26 @@ internal sealed partial class IslandWindow
 
     private void DrawThinLine(GdiPlusContext g, float x, float y, float w, float h, ThemePalette p)
     {
-        // Invisible-alpha hit catch bar (14px tall) around 5px notch so top-edge hover works effortlessly.
+        // Invisible-alpha hit catch bar (14px tall) around slim 5px beam so top-edge hover works effortlessly.
         g.FillRoundRect(x, y, w, h, 7f, UiColor.FromArgb(4, 0, 0, 0));
 
         float barY = y + 3f;
         float barH = 5f;
-        UiColor trackMid = _thinLineAudioActive ? _thinLineSongColor.WithAlpha(85) : p.ThinLineTrackCenter;
+        bool soundLive = _thinLineAudioActive || _smoothedOutLevel > 0.008;
+        UiColor liveCol = soundLive ? _thinLineSongColor : p.AccentColor;
+
+        UiColor trackMid = soundLive ? liveCol.WithAlpha(92) : p.ThinLineTrackCenter;
         g.FillHorizontalGradient3(x + 6f, barY, w - 12f, barH, 2.5f, p.ThinLineTrackEdge, trackMid, p.ThinLineTrackEdge);
         g.DrawRoundRect(x + 5f, barY - 0.5f, w - 10f, barH + 1f, 3f, p.ThinLineHaloColor, 1f);
 
-        if (_thinLineAudioActive)
+        if (soundLive)
         {
             double clamped = Math.Clamp(_smoothedOutLevel, 0.0, 1.0);
             double scale = AlbumColorExtractor.ComputeReactiveScale(clamped);
-            float beamW = Math.Max(18f, (float)((w - 14f) * Math.Min(1.0, scale)));
+            float beamW = Math.Max(22f, (float)((w - 14f) * Math.Min(1.0, scale)));
             float beamX = x + (w - beamW) * 0.5f;
-            byte alpha = (byte)Math.Clamp((int)Math.Round((0.72 + 0.28 * clamped) * 255), 40, 255);
-            UiColor wing = _thinLineSongColor.WithAlpha((byte)(alpha * 184 / 255));
+            byte alpha = (byte)Math.Clamp((int)Math.Round((0.76 + 0.24 * clamped) * 255), 80, 255);
+            UiColor wing = liveCol.WithAlpha((byte)(alpha * 190 / 255));
             UiColor core = p.ThinLineBeamCore.WithAlpha(alpha);
             g.FillHorizontalGradient3(beamX, barY, beamW, barH, 2.5f, wing, core, wing);
         }
@@ -109,15 +116,26 @@ internal sealed partial class IslandWindow
 
     private void DrawCompactPill(GdiPlusContext g, float x, float y, float w, float h, ThemePalette p, float revealOpacity)
     {
-        float pad = 11f;
-        float rightStepperW = 42f;
-        float contentW = w - pad * 2f - rightStepperW;
+        float pad = 10f;
+        float leftBtnW = 24f;
+        float rightStepperW = 46f;
+        float contentX = x + pad + leftBtnW + 4f;
+        float contentW = w - pad * 2f - leftBtnW - 4f - rightStepperW;
+
+        UiWidgets.DrawIconButton(
+            g, _hits, "pill.prev",
+            x + pad, y + (h - 22f) * 0.5f, 22f,
+            VectorGlyph.ChevronLeft,
+            active: false,
+            hovered: _hits.HoveredId == "pill.prev",
+            p,
+            () => CyclePage(-1));
 
         float slideFrac = Math.Clamp((float)_springPillSlide.Value, -1f, 1f);
         bool isSlidingPages = Math.Abs(slideFrac) > 0.02f;
 
         uint pageClip = g.SaveState();
-        g.SetClipRect(x + pad - 2f, y + 1f, contentW + 4f, h - 2f);
+        g.SetClipRect(contentX - 2f, y + 1f, contentW + 4f, h - 2f);
 
         if (isSlidingPages)
         {
@@ -129,31 +147,31 @@ internal sealed partial class IslandWindow
 
             if (outOpacity > 0.04f)
             {
-                DrawCompactPillPage(g, _pillOutgoingPage, x + pad + outShift, y, contentW, h, p, outOpacity, registerHits: false);
+                DrawCompactPillPage(g, _pillOutgoingPage, contentX + outShift, y, contentW, h, p, outOpacity, registerHits: false);
             }
             if (inOpacity > 0.04f)
             {
-                DrawCompactPillPage(g, _activePage, x + pad + inShift, y, contentW, h, p, inOpacity, registerHits: true);
+                DrawCompactPillPage(g, _activePage, contentX + inShift, y, contentW, h, p, inOpacity, registerHits: true);
             }
         }
         else
         {
-            DrawCompactPillPage(g, _activePage, x + pad, y, contentW, h, p, revealOpacity, registerHits: true);
+            DrawCompactPillPage(g, _activePage, contentX + _pillDragOffsetX, y, contentW, h, p, revealOpacity, registerHits: true);
         }
 
         g.RestoreState(pageClip);
 
-        // Right page dots + crisp next chevron
+        // Right page dots + circular iOS next chevron
         byte chromeAlpha = (byte)Math.Clamp((int)Math.Round(revealOpacity * 255f), 0, 255);
         float rightX = x + w - pad - rightStepperW + 2f;
         for (int i = 0; i < 3; i++)
         {
             UiColor dotCol = ((int)_activePage == i ? p.TextPrimaryColor : p.StepIdleColor).WithAlpha(chromeAlpha);
-            g.FillRoundRect(rightX + i * 6f, y + h * 0.5f - 2f, 4f, 4f, 1.5f, dotCol);
+            g.FillEllipse(rightX + i * 6f, y + h * 0.5f - 2f, 4f, 4f, dotCol);
         }
         UiWidgets.DrawIconButton(
             g, _hits, "pill.next",
-            x + w - pad - 20f, y + (h - 22f) * 0.5f, 20f,
+            x + w - pad - 22f, y + (h - 22f) * 0.5f, 22f,
             VectorGlyph.ChevronRight,
             active: false,
             hovered: _hits.HoveredId == "pill.next",
@@ -177,9 +195,8 @@ internal sealed partial class IslandWindow
         if (page == IslandPage.Audio)
         {
             float badgeX = cx;
-            float badgeY = y + (h - 26f) * 0.5f;
-            g.FillRoundRect(badgeX, badgeY, 26f, 26f, 6f, p.WellColor.WithAlpha(a));
-            g.DrawRoundRect(badgeX, badgeY, 26f, 26f, 6f, p.ControlBorderColor.WithAlpha(a), 1f);
+            float badgeY = y + (h - 28f) * 0.5f;
+            g.FillRoundRect(badgeX, badgeY, 28f, 28f, 9f, p.ElevatedColor.WithAlpha(a));
             VectorGlyph routeGlyph = _lastRouteIcon switch
             {
                 "BT" => VectorGlyph.Bluetooth,
@@ -188,42 +205,48 @@ internal sealed partial class IslandWindow
                 "MULTI" => VectorGlyph.Mirror,
                 _ => VectorGlyph.Headphones
             };
-            g.DrawGlyph(routeGlyph, badgeX + 6.5f, badgeY + 6.5f, 13f, p.TextPrimaryColor.WithAlpha(a));
+            g.DrawGlyph(routeGlyph, badgeX + 7f, badgeY + 7f, 14f, (_lastRouteIcon != "MUTE" ? p.AccentColor : p.TextSecondaryColor).WithAlpha(a));
 
             UiColor beaconCol = (_lastRouteIcon != "MUTE" ? p.AccentColor : p.StepIdleColor).WithAlpha(a);
-            g.FillEllipse(badgeX + 20.5f, badgeY + 20.5f, 6.5f, 6.5f, p.ChassisColor.WithAlpha(a));
-            g.FillEllipse(badgeX + 21.5f, badgeY + 21.5f, 4.5f, 4.5f, beaconCol);
+            g.FillEllipse(badgeX + 22f, badgeY + 22f, 6.5f, 6.5f, p.ChassisColor.WithAlpha(a));
+            g.FillEllipse(badgeX + 23f, badgeY + 23f, 4.5f, 4.5f, beaconCol);
 
-            float textX = badgeX + 34f;
-            float eqReserve = _settings.ShowPillEqualizer ? 24f : 4f;
-            float textW = Math.Max(48f, contentW - 34f - eqReserve);
+            float textX = badgeX + 36f;
+            float eqReserve = _settings.ShowPillEqualizer ? 28f : 4f;
+            float textW = Math.Max(48f, contentW - 36f - eqReserve);
 
             string topLabel = _lastRouteLabel;
             string subLabel = GetPillMicLabel();
             bool hasHud = !string.IsNullOrEmpty(_pillVolumeHudText);
+            bool hasSongSub = !hasHud && _settings.ShowPillMediaTitle && _lastMedia.HasSession && _lastMedia.IsPlaying && !string.IsNullOrWhiteSpace(_lastMedia.Title);
             if (hasHud) subLabel = _pillVolumeHudText!;
+            else if (hasSongSub) subLabel = _lastMedia.Title;
 
-            g.DrawText(topLabel, textX, y + 6f, textW, 17f, 11.8f, p.TextPrimaryColor.WithAlpha(a), bold: true, ellipsis: true);
-            g.DrawText(subLabel, textX, y + 23f, textW, 15f, 9.8f, (hasHud ? p.AccentColor : p.TextMutedColor).WithAlpha(a), bold: hasHud, ellipsis: true);
+            g.DrawText(topLabel, textX, y + 6.5f, textW, 17f, 11.6f, p.TextPrimaryColor.WithAlpha(a), bold: true, ellipsis: true);
+            g.DrawText(subLabel, textX, y + 23.5f, textW, 15f, 9.8f, (hasHud ? p.AccentColor : p.TextMutedColor).WithAlpha(a), bold: hasHud, ellipsis: true);
 
             if (_settings.ShowPillEqualizer)
             {
-                float eqX = textX + textW + 6f;
-                float eqBaseY = y + h * 0.5f + 7f;
-                DrawEqBar(g, eqX, eqBaseY, 14f * (float)_eq1, p.TextSecondaryColor.WithAlpha(a));
-                DrawEqBar(g, eqX + 5f, eqBaseY, 14f * (float)_eq2, p.TextPrimaryColor.WithAlpha(a));
-                DrawEqBar(g, eqX + 10f, eqBaseY, 14f * (float)_eq3, p.AccentColor.WithAlpha(a));
+                float eqX = textX + textW + 5f;
+                float cy = y + h * 0.5f;
+                UiColor waveCol = (_lastMedia.HasSession && _lastMedia.IsPlaying ? ResolveSongColor() : p.AccentColor).WithAlpha(a);
+                double[] bars = [_eq1, _eq2, _eq3, _eq4, _eq5];
+                for (int i = 0; i < bars.Length; i++)
+                {
+                    float bh = Math.Max(3f, 16f * (float)Math.Clamp(bars[i], 0.16, 1.0));
+                    g.FillRoundRect(eqX + i * 4.2f, cy - bh * 0.5f, 2.4f, bh, 1.2f, i == 2 ? p.TextPrimaryColor.WithAlpha(a) : waveCol);
+                }
             }
         }
         else if (page == IslandPage.Media)
         {
             float artX = cx;
             float artY = y + 6f;
-            DrawArtworkBox(g, _lastMedia.Thumbnail, artX, artY, 27f, 5f, p.WellColor.WithAlpha(a), p.TextPrimaryColor.WithAlpha(a));
+            DrawArtworkBox(g, _lastMedia.Thumbnail, artX, artY, 28f, 8f, p.ElevatedColor.WithAlpha(a), p.TextPrimaryColor.WithAlpha(a));
 
-            float controlsW = 58f;
-            float textX = artX + 34f;
-            float textW = Math.Max(44f, contentW - 34f - controlsW);
+            float controlsW = 60f;
+            float textX = artX + 36f;
+            float textW = Math.Max(44f, contentW - 36f - controlsW);
 
             string title = _lastMedia.HasSession && !string.IsNullOrWhiteSpace(_lastMedia.Title) ? _lastMedia.Title : "Nothing Playing";
             string artist = _lastMedia.HasSession && !string.IsNullOrWhiteSpace(_lastMedia.Artist)
@@ -238,7 +261,7 @@ internal sealed partial class IslandWindow
             {
                 UiWidgets.DrawKeycapButton(
                     g, _hits, "pill.provider",
-                    btnX, y + 9f, 28f, 22f,
+                    btnX, y + 9f, 30f, 22f,
                     _settings.UseYouTubeMusicDefault ? "YM" : "SP",
                     _hits.HoveredId == "pill.provider",
                     p,
@@ -247,7 +270,7 @@ internal sealed partial class IslandWindow
 
                 UiWidgets.DrawIconButton(
                     g, _hits, "pill.play",
-                    btnX + 32f, y + 9f, 22f,
+                    btnX + 34f, y + 9f, 22f,
                     _lastMedia.IsPlaying ? VectorGlyph.Pause : VectorGlyph.Play,
                     active: false,
                     hovered: _hits.HoveredId == "pill.play",
@@ -258,11 +281,13 @@ internal sealed partial class IslandWindow
             double ratio = _lastMedia.Duration.TotalSeconds > 0
                 ? Math.Clamp(CurrentEstimatedMediaPosition().TotalSeconds / _lastMedia.Duration.TotalSeconds, 0.0, 1.0)
                 : 0.0;
-            float barY = y + h - 5f;
-            g.FillRoundRect(artX, barY, contentW - 4f, 2.5f, 1.25f, p.TrackBgColor.WithAlpha(a));
+            float barY = y + h - 5.5f;
+            float barX = artX + 4f;
+            float barW = Math.Max(40f, contentW - 10f);
+            g.FillRoundRect(barX, barY, barW, 2.5f, 1.25f, p.TrackBgColor.WithAlpha(a));
             if (ratio > 0.01)
             {
-                g.FillRoundRect(artX, barY, (float)((contentW - 4f) * ratio), 2.5f, 1.25f, p.AccentColor.WithAlpha(a));
+                g.FillRoundRect(barX, barY, (float)(barW * ratio), 2.5f, 1.25f, p.AccentColor.WithAlpha(a));
             }
         }
         else // IslandPage.Battery
@@ -285,12 +310,6 @@ internal sealed partial class IslandWindow
         }
     }
 
-    private static void DrawEqBar(GdiPlusContext g, float x, float bottomY, float h, UiColor color)
-    {
-        float clampedH = Math.Max(3f, h);
-        g.FillRoundRect(x, bottomY - clampedH, 2.6f, clampedH, 1.3f, color);
-    }
-
     private static void DrawMiniPillGauge(GdiPlusContext g, float x, float y, double pct, UiColor ringColor, ThemePalette p)
     {
         const float sz = 26f;
@@ -306,16 +325,16 @@ internal sealed partial class IslandWindow
 
     private void DrawExpandedDeck(GdiPlusContext g, float x, float y, float w, float h, ThemePalette p)
     {
-        float ix = x + 12f;
-        float iw = w - 24f;
-        float curY = y + 10f;
+        float ix = x + 14f;
+        float iw = w - 28f;
+        float curY = y + 12f;
 
         curY = DrawExpandedHeader(g, ix, curY, iw, p);
 
         if (_isCustomizing)
         {
             _lyricsEdit.Hide();
-            DrawCustomizeDrawer(g, ix, curY, iw, y + h - 10f - curY, p);
+            DrawCustomizeDrawer(g, ix, curY, iw, y + h - 12f - curY, p);
             return;
         }
 
@@ -339,8 +358,7 @@ internal sealed partial class IslandWindow
 
     private float DrawExpandedHeader(GdiPlusContext g, float x, float y, float w, ThemePalette p)
     {
-        g.FillRoundRect(x, y, 28f, 28f, 6f, p.WellColor);
-        g.DrawRoundRect(x, y, 28f, 28f, 6f, p.ControlBorderColor, 1f);
+        g.FillRoundRect(x, y, 30f, 30f, 10f, p.ElevatedColor);
         VectorGlyph headerGlyph = _isCustomizing
             ? VectorGlyph.Settings
             : _activePage switch
@@ -349,7 +367,7 @@ internal sealed partial class IslandWindow
                 IslandPage.Battery => VectorGlyph.Bolt,
                 _ => VectorGlyph.Headphones
             };
-        g.DrawGlyph(headerGlyph, x + 7.5f, y + 7.5f, 13f, p.TextPrimaryColor);
+        g.DrawGlyph(headerGlyph, x + 8.5f, y + 8.5f, 13f, p.AccentColor);
 
         string title = _isCustomizing ? "Customize" : _activePage switch
         {
@@ -359,41 +377,40 @@ internal sealed partial class IslandWindow
         };
         string sub = _isCustomizing ? "Appearance, Modules & Updates" : _lastRouteLabel;
 
-        float rightClusterW = 24f * 5f + 4f * 4f;
-        float textW = Math.Max(60f, w - 36f - rightClusterW - 8f);
-        g.DrawText(title, x + 36f, y - 0.5f, textW, 16f, 12.6f, p.TextPrimaryColor, bold: true, ellipsis: true);
-        g.DrawText(sub, x + 36f, y + 14.5f, textW, 14f, 10f, p.TextMutedColor, ellipsis: true);
+        float rightClusterW = 24f * 5f + 5f * 4f;
+        float textW = Math.Max(60f, w - 38f - rightClusterW - 8f);
+        g.DrawText(title, x + 38f, y, textW, 16f, 12.6f, p.TextPrimaryColor, bold: true, ellipsis: true);
+        g.DrawText(sub, x + 38f, y + 15.5f, textW, 14f, 10f, p.TextMutedColor, ellipsis: true);
 
         float bx = x + w - rightClusterW;
-        UiWidgets.DrawIconButton(g, _hits, "hdr.swap", bx, y + 2f, 24f, VectorGlyph.Swap, false, _hits.HoveredId == "hdr.swap", p, () => _ = ToggleQuickRouteAsync());
-        bx += 28f;
-        UiWidgets.DrawIconButton(g, _hits, "hdr.pin", bx, y + 2f, 24f, VectorGlyph.Pin, _isPinnedOpen, _hits.HoveredId == "hdr.pin", p, TogglePinOpen);
-        bx += 28f;
-        UiWidgets.DrawIconButton(g, _hits, "hdr.cust", bx, y + 2f, 24f, VectorGlyph.Settings, _isCustomizing, _hits.HoveredId == "hdr.cust", p, ToggleCustomizeDrawer);
-        bx += 28f;
-        UiWidgets.DrawIconButton(g, _hits, "hdr.col", bx, y + 2f, 24f, VectorGlyph.Collapse, false, _hits.HoveredId == "hdr.col", p, CollapseToThinLine);
-        bx += 28f;
-        UiWidgets.DrawIconButton(g, _hits, "hdr.cls", bx, y + 2f, 24f, VectorGlyph.Close, false, _hits.HoveredId == "hdr.cls", p, () => Win32AppLoop.Shutdown(0));
+        UiWidgets.DrawIconButton(g, _hits, "hdr.swap", bx, y + 3f, 24f, VectorGlyph.Swap, false, _hits.HoveredId == "hdr.swap", p, () => _ = ToggleQuickRouteAsync());
+        bx += 29f;
+        UiWidgets.DrawIconButton(g, _hits, "hdr.pin", bx, y + 3f, 24f, VectorGlyph.Pin, _isPinnedOpen, _hits.HoveredId == "hdr.pin", p, TogglePinOpen);
+        bx += 29f;
+        UiWidgets.DrawIconButton(g, _hits, "hdr.cust", bx, y + 3f, 24f, VectorGlyph.Settings, _isCustomizing, _hits.HoveredId == "hdr.cust", p, ToggleCustomizeDrawer);
+        bx += 29f;
+        UiWidgets.DrawIconButton(g, _hits, "hdr.col", bx, y + 3f, 24f, VectorGlyph.Collapse, false, _hits.HoveredId == "hdr.col", p, CollapseToThinLine);
+        bx += 29f;
+        UiWidgets.DrawIconButton(g, _hits, "hdr.cls", bx, y + 3f, 24f, VectorGlyph.Close, false, _hits.HoveredId == "hdr.cls", p, () => Win32AppLoop.Shutdown(0));
 
-        return y + 36f;
+        return y + 40f;
     }
 
     private float DrawModeSwitcher(GdiPlusContext g, float x, float y, float w, ThemePalette p)
     {
-        const float stripH = 30f;
-        g.FillRoundRect(x, y, w, stripH, 7f, p.WellColor);
-        g.DrawRoundRect(x, y, w, stripH, 7f, p.BorderColor, 1f);
+        const float stripH = 31f;
+        g.FillRoundRect(x, y, w, stripH, stripH * 0.5f, p.WellColor);
 
         float cellW = (w - 4f) / 3f;
         float indX = x + 2f + (float)_springTabIndex.Value * cellW;
-        g.FillRoundRect(indX, y + 2f, cellW, stripH - 4f, 5f, p.SegmentActiveColor);
-        g.DrawRoundRect(indX, y + 2f, cellW, stripH - 4f, 5f, p.SegmentActiveBorderColor, 1f);
+        float indH = stripH - 4f;
+        g.FillRoundRect(indX, y + 2f, cellW, indH, indH * 0.5f, p.SegmentActiveColor);
 
-        DrawNavTab(g, x + 2f, y + 2f, cellW, stripH - 4f, VectorGlyph.Headphones, "Audio", _activePage == IslandPage.Audio && !_isCustomizing, "nav.audio", () => SelectPage(IslandPage.Audio), p);
-        DrawNavTab(g, x + 2f + cellW, y + 2f, cellW, stripH - 4f, VectorGlyph.Music, "Media", _activePage == IslandPage.Media && !_isCustomizing, "nav.media", () => SelectPage(IslandPage.Media), p);
-        DrawNavTab(g, x + 2f + cellW * 2f, y + 2f, cellW, stripH - 4f, VectorGlyph.Bolt, "Power", _activePage == IslandPage.Battery && !_isCustomizing, "nav.power", () => SelectPage(IslandPage.Battery), p);
+        DrawNavTab(g, x + 2f, y + 2f, cellW, indH, VectorGlyph.Headphones, "Audio", _activePage == IslandPage.Audio && !_isCustomizing, "nav.audio", () => SelectPage(IslandPage.Audio), p);
+        DrawNavTab(g, x + 2f + cellW, y + 2f, cellW, indH, VectorGlyph.Music, "Media", _activePage == IslandPage.Media && !_isCustomizing, "nav.media", () => SelectPage(IslandPage.Media), p);
+        DrawNavTab(g, x + 2f + cellW * 2f, y + 2f, cellW, indH, VectorGlyph.Bolt, "Power", _activePage == IslandPage.Battery && !_isCustomizing, "nav.power", () => SelectPage(IslandPage.Battery), p);
 
-        return y + stripH + 8f;
+        return y + stripH + 10f;
     }
 
     private void DrawNavTab(GdiPlusContext g, float x, float y, float w, float h, VectorGlyph glyph, string text, bool active, string id, Action onClick, ThemePalette p)
@@ -415,19 +432,18 @@ internal sealed partial class IslandWindow
             y = DrawUpdateBanner(g, x, y, w, p);
         }
 
-        const float subH = 28f;
-        g.FillRoundRect(x, y, w, subH, 6.5f, p.WellColor);
-        g.DrawRoundRect(x, y, w, subH, 6.5f, p.BorderColor, 1f);
+        const float subH = 29f;
+        g.FillRoundRect(x, y, w, subH, subH * 0.5f, p.WellColor);
 
         float cellW = (w - 4f) / 3f;
         float subIndX = x + 2f + (float)_springSubTabIndex.Value * cellW;
-        g.FillRoundRect(subIndX, y + 2f, cellW, subH - 4f, 4.5f, p.SegmentActiveColor);
-        g.DrawRoundRect(subIndX, y + 2f, cellW, subH - 4f, 4.5f, p.SegmentActiveBorderColor, 1f);
+        float indH = subH - 4f;
+        g.FillRoundRect(subIndX, y + 2f, cellW, indH, indH * 0.5f, p.SegmentActiveColor);
 
-        DrawSubTabButton(g, x + 2f, y + 2f, cellW, subH - 4f, "Outputs", _activeAudioSubTab == AudioSubTab.Outputs, "sub.out", () => SwitchAudioSubTab(AudioSubTab.Outputs), p);
-        DrawSubTabButton(g, x + 2f + cellW, y + 2f, cellW, subH - 4f, "Microphones", _activeAudioSubTab == AudioSubTab.Mics, "sub.mic", () => SwitchAudioSubTab(AudioSubTab.Mics), p);
-        DrawSubTabButton(g, x + 2f + cellW * 2f, y + 2f, cellW, subH - 4f, "Apps", _activeAudioSubTab == AudioSubTab.Apps, "sub.apps", () => SwitchAudioSubTab(AudioSubTab.Apps), p);
-        y += subH + 7f;
+        DrawSubTabButton(g, x + 2f, y + 2f, cellW, indH, "Outputs", _activeAudioSubTab == AudioSubTab.Outputs, "sub.out", () => SwitchAudioSubTab(AudioSubTab.Outputs), p);
+        DrawSubTabButton(g, x + 2f + cellW, y + 2f, cellW, indH, "Microphones", _activeAudioSubTab == AudioSubTab.Mics, "sub.mic", () => SwitchAudioSubTab(AudioSubTab.Mics), p);
+        DrawSubTabButton(g, x + 2f + cellW * 2f, y + 2f, cellW, indH, "Apps", _activeAudioSubTab == AudioSubTab.Apps, "sub.apps", () => SwitchAudioSubTab(AudioSubTab.Apps), p);
+        y += subH + 10f;
 
         if (_activeAudioSubTab == AudioSubTab.Outputs)
         {
@@ -442,13 +458,12 @@ internal sealed partial class IslandWindow
             y = DrawAppsRack(g, x, y, w, p);
         }
 
-        const float statusH = 48f;
-        g.FillRoundRect(x, y, w, statusH, 7f, p.RackColor);
-        g.DrawRoundRect(x, y, w, statusH, 7f, p.BorderColor, 1f);
+        const float statusH = 52f;
+        g.FillRoundRect(x, y, w, statusH, 14f, p.RackColor);
 
-        UiWidgets.DrawCheckBox(g, _hits, "opt.automute", x + 10f, y + 6f, 160f, "Auto-mute idle", _settings.MuteInactiveDevices, _hits.HoveredId == "opt.automute", p, ToggleAutoMuteIdle, 10.2f);
-        UiWidgets.DrawCheckBox(g, _hits, "opt.harddisable", x + w - 122f, y + 6f, 112f, "Disable AUX", _settings.HardDisableAux, _hits.HoveredId == "opt.harddisable", p, ToggleHardDisableAux, 10.2f);
-        g.DrawText(_statusBannerText, x + 10f, y + 27f, w - 20f, 15f, 9.6f, p.TextMutedColor, ellipsis: true);
+        UiWidgets.DrawCheckBox(g, _hits, "opt.automute", x + 14f, y + 8f, 160f, "Auto-mute idle", _settings.MuteInactiveDevices, _hits.HoveredId == "opt.automute", p, ToggleAutoMuteIdle, 10.2f);
+        UiWidgets.DrawCheckBox(g, _hits, "opt.harddisable", x + w - 124f, y + 8f, 110f, "Disable AUX", _settings.HardDisableAux, _hits.HoveredId == "opt.harddisable", p, ToggleHardDisableAux, 10.2f);
+        g.DrawText(_statusBannerText, x + 14f, y + 30f, w - 28f, 15f, 9.6f, p.TextMutedColor, ellipsis: true);
     }
 
     private void DrawSubTabButton(GdiPlusContext g, float x, float y, float w, float h, string text, bool active, string id, Action onClick, ThemePalette p)
@@ -461,75 +476,79 @@ internal sealed partial class IslandWindow
     private float DrawOutputsRack(GdiPlusContext g, float x, float y, float w, ThemePalette p)
     {
         float rackH = MeasureOutputsRackHeight();
-        g.FillRoundRect(x, y, w, rackH, 8f, p.RackColor);
-        g.DrawRoundRect(x, y, w, rackH, 8f, p.BorderColor, 1f);
+        g.FillRoundRect(x, y, w, rackH, 16f, p.RackColor);
+        g.DrawRoundRect(x, y, w, rackH, 16f, p.BorderColor, 1f);
 
         float cy = y;
         cy = DrawAuxOutputCard(g, x, cy, w, p);
-        g.DrawLine(x + 1f, cy, x + w - 1f, cy, p.DividerColor, 1f);
+        g.DrawLine(x + 14f, cy, x + w - 14f, cy, p.DividerColor, 1f);
 
         cy = DrawBtOutputCard(g, x, cy, w, p);
 
         if (_settings.ShowSpeakersCard && _speakersEndpoint != null)
         {
-            g.DrawLine(x + 1f, cy, x + w - 1f, cy, p.DividerColor, 1f);
+            g.DrawLine(x + 14f, cy, x + w - 14f, cy, p.DividerColor, 1f);
             cy = DrawSpeakersOutputCard(g, x, cy, w, p);
         }
 
         if (_settings.ShowMultiOutput && _multiOptions.Count > 1)
         {
-            g.DrawLine(x + 1f, cy, x + w - 1f, cy, p.DividerColor, 1f);
+            g.DrawLine(x + 14f, cy, x + w - 14f, cy, p.DividerColor, 1f);
             cy = DrawMultiOutputCard(g, x, cy, w, p);
         }
 
-        return y + rackH + 7f;
+        return y + rackH + 10f;
     }
 
     private float DrawAuxOutputCard(GdiPlusContext g, float x, float y, float w, ThemePalette p)
     {
         bool available = _auxEndpoint != null;
         bool isActive = _auxEndpoint is { IsActive: true };
-        bool isOn = isActive && _auxEndpoint!.IsDefaultPlayback && !_auxEndpoint.IsMuted;
+        bool isMirrored = IsOutputMirroredTarget(_auxEndpoint);
+        bool isOn = IsOutputLiveInCard(_auxEndpoint);
         bool isMuted = isActive && _auxEndpoint!.IsMuted;
-        float h = isActive ? 80f : 48f;
+        float h = isActive ? 84f : 52f;
 
-        if (isOn) g.DrawLine(x + 1f, y + 5f, x + 1f, y + h - 5f, p.AccentColor, 2.4f);
+        g.FillRoundRect(x + 12f, y + 11f, 32f, 32f, 10f, isOn ? p.AccentBadgeBgColor : p.ElevatedColor);
+        g.DrawGlyph(VectorGlyph.Headphones, x + 21f, y + 20f, 14f, isOn ? p.AccentColor : p.TextSecondaryColor);
 
-        g.FillRoundRect(x + 10f, y + 9f, 30f, 30f, 6f, p.ElevatedColor);
-        g.DrawRoundRect(x + 10f, y + 9f, 30f, 30f, 6f, p.ControlBorderColor, 1f);
-        g.DrawGlyph(VectorGlyph.Headphones, x + 18f, y + 17f, 14f, isOn ? p.AccentColor : p.TextSecondaryColor);
-
-        string title = "AUX / Wired";
+        string title = "AUX";
         float titleW = g.MeasureText(title, 11.8f, 140f, bold: true).Width;
-        g.DrawText(title, x + 48f, y + 7f, titleW + 4f, 17f, 11.8f, p.TextPrimaryColor, bold: true);
-        float afterBadgeX = x + 48f + titleW + 8f;
+        g.DrawText(title, x + 52f, y + 9f, titleW + 4f, 17f, 11.8f, p.TextPrimaryColor, bold: true);
+        float afterBadgeX = x + 52f + titleW + 8f;
         if (isOn)
         {
-            UiWidgets.DrawBadge(g, afterBadgeX, y + 8f, "ON", p, accent: true);
-            afterBadgeX += 34f;
+            string badge = isMirrored ? "MIRROR" : "ACTIVE";
+            UiWidgets.DrawBadge(g, afterBadgeX, y + 10f, badge, p, accent: true);
+            afterBadgeX += 58f;
         }
-        string status = _auxEndpoint?.StateLabel ?? "Plug headphones into 3.5mm jack";
-        float statusW = Math.Max(30f, (x + w - 80f) - afterBadgeX);
-        g.DrawText(status, afterBadgeX, y + 7.5f, statusW, 16f, 9.6f, p.TextMutedColor, ellipsis: true);
+        string status = isMirrored ? "Playing via Multi-Output" : (_auxEndpoint?.StateLabel ?? "Plug headphones into 3.5mm jack");
+        float statusW = Math.Max(30f, (x + w - 84f) - afterBadgeX);
+        g.DrawText(status, afterBadgeX, y + 9.5f, statusW, 16f, 9.6f, p.TextMutedColor, ellipsis: true);
 
-        string sub = _auxEndpoint?.FriendlyName ?? "Unplugged or unavailable";
-        g.DrawText(sub, x + 48f, y + 25f, w - 134f, 15f, 10.2f, p.TextSecondaryColor, ellipsis: true);
+        string sub = _auxEndpoint != null ? AudioRouterService.CleanEndpointDisplayName(_auxEndpoint.FriendlyName) : "Unplugged or unavailable";
+        g.DrawText(sub, x + 52f, y + 27f, w - 142f, 15f, 10.2f, p.TextSecondaryColor, ellipsis: true);
 
-        UiWidgets.DrawIconButton(g, _hits, "aux.mute", x + w - 76f, y + 12f, 24f, isMuted ? VectorGlyph.SpeakerMuted : VectorGlyph.Speaker, isMuted, _hits.HoveredId == "aux.mute", p, ToggleAuxMute);
-        UiWidgets.DrawPillToggle(g, _hits, "aux.tog", x + w - 47f, y + 14f, isOn, _hits.HoveredId == "aux.tog", p, () => { if (available) _ = (isOn ? TurnOffAuxAndRouteFallbackAsync() : ActivateAuxAsync()); }, enabled: available);
+        UiWidgets.DrawIconButton(g, _hits, "aux.mute", x + w - 80f, y + 14f, 24f, isMuted ? VectorGlyph.SpeakerMuted : VectorGlyph.Speaker, isMuted, _hits.HoveredId == "aux.mute", p, ToggleAuxMute);
+        UiWidgets.DrawPillToggle(g, _hits, "aux.tog", x + w - 52f, y + 15f, isOn, _hits.HoveredId == "aux.tog", p, () =>
+        {
+            if (!available || _auxEndpoint == null) return;
+            if (_mirror.IsRunning && _multiSelectedIds.Contains(_auxEndpoint.Id)) ToggleMultiOption(_auxEndpoint.Id);
+            else _ = (isOn ? TurnOffAuxAndRouteFallbackAsync() : ActivateAuxAsync());
+        }, enabled: available);
 
         if (isActive && _auxEndpoint != null)
         {
-            g.DrawText("VOL", x + 11f, y + 45f, 28f, 18f, 9.2f, p.TextMutedColor, bold: true);
-            UiWidgets.DrawSlider(g, _hits, "aux.vol", x + 42f, y + 45f, w - 92f, _auxEndpoint.VolumePercent, 0, 100, _hits.ActiveSliderId == "aux.vol", p,
+            g.DrawText("VOL", x + 13f, y + 48f, 28f, 18f, 9.2f, p.TextMutedColor, bold: true);
+            UiWidgets.DrawSlider(g, _hits, "aux.vol", x + 44f, y + 48f, w - 96f, _auxEndpoint.VolumePercent, 0, 100, _hits.ActiveSliderId == "aux.vol", p,
                 v => SetEndpointVolumeUi(_auxEndpoint.Id, (int)Math.Round(v)),
                 v => SetEndpointVolumeUi(_auxEndpoint.Id, (int)Math.Round(v)));
-            g.DrawText($"{_auxEndpoint.VolumePercent}%", x + w - 46f, y + 45f, 35f, 18f, 10.2f, p.TextSecondaryColor, bold: true, hAlign: 2);
+            g.DrawText($"{_auxEndpoint.VolumePercent}%", x + w - 48f, y + 48f, 35f, 18f, 10.2f, p.TextSecondaryColor, bold: true, hAlign: 2);
 
-            g.FillRoundRect(x + 10f, y + 68f, w - 20f, 3f, 1.5f, p.TrackBgColor);
+            g.FillRoundRect(x + 14f, y + 71f, w - 28f, 3f, 1.5f, p.TrackBgColor);
             if (isOn && _smoothedOutLevel > 0.01)
             {
-                g.FillRoundRect(x + 10f, y + 68f, (float)((w - 20f) * Math.Clamp(_smoothedOutLevel, 0, 1)), 3f, 1.5f, p.TextPrimaryColor);
+                g.FillRoundRect(x + 14f, y + 71f, (float)((w - 28f) * Math.Clamp(_smoothedOutLevel, 0, 1)), 3f, 1.5f, p.AccentColor);
             }
         }
         return y + h;
@@ -539,62 +558,65 @@ internal sealed partial class IslandWindow
     {
         bool anyPaired = _btEndpoints.Count > 0 && _selectedBtEndpoint != null;
         bool isActive = _selectedBtEndpoint is { IsActive: true };
-        bool isOn = isActive && _selectedBtEndpoint!.IsDefaultPlayback && !_selectedBtEndpoint.IsMuted;
+        bool isMirrored = IsOutputMirroredTarget(_selectedBtEndpoint);
+        bool isOn = IsOutputLiveInCard(_selectedBtEndpoint);
         bool isMuted = isActive && _selectedBtEndpoint!.IsMuted;
         bool showConnectBtn = !isActive;
-        float h = isActive ? 82f : (anyPaired ? 76f : 72f);
+        float h = isActive ? 86f : (anyPaired ? 80f : 76f);
 
-        if (isOn) g.DrawLine(x + 1f, y + 5f, x + 1f, y + h - 5f, p.AccentColor, 2.4f);
-
-        g.FillRoundRect(x + 10f, y + 9f, 30f, 30f, 6f, p.ElevatedColor);
-        g.DrawRoundRect(x + 10f, y + 9f, 30f, 30f, 6f, p.ControlBorderColor, 1f);
-        g.DrawGlyph(VectorGlyph.Bluetooth, x + 18f, y + 17f, 14f, isOn ? p.AccentColor : p.TextSecondaryColor);
+        g.FillRoundRect(x + 12f, y + 11f, 32f, 32f, 10f, isOn ? p.AccentBadgeBgColor : p.ElevatedColor);
+        g.DrawGlyph(VectorGlyph.Bluetooth, x + 21f, y + 20f, 14f, isOn ? p.AccentColor : p.TextSecondaryColor);
 
         string title = "Bluetooth";
         float titleW = g.MeasureText(title, 11.8f, 120f, bold: true).Width;
-        g.DrawText(title, x + 48f, y + 7f, titleW + 4f, 17f, 11.8f, p.TextPrimaryColor, bold: true);
-        float afterBadgeX = x + 48f + titleW + 8f;
+        g.DrawText(title, x + 52f, y + 9f, titleW + 4f, 17f, 11.8f, p.TextPrimaryColor, bold: true);
+        float afterBadgeX = x + 52f + titleW + 8f;
         if (isOn)
         {
-            UiWidgets.DrawBadge(g, afterBadgeX, y + 8f, "ON", p, accent: true);
-            afterBadgeX += 34f;
+            string badge = isMirrored ? "MIRROR" : "ACTIVE";
+            UiWidgets.DrawBadge(g, afterBadgeX, y + 10f, badge, p, accent: true);
+            afterBadgeX += 58f;
         }
-        string status = _selectedBtEndpoint?.StateLabel ?? "Pair a Bluetooth headset";
-        float statusW = Math.Max(30f, (x + w - 80f) - afterBadgeX);
-        g.DrawText(status, afterBadgeX, y + 7.5f, statusW, 16f, 9.6f, p.TextMutedColor, ellipsis: true);
+        string status = isMirrored ? "Playing via Multi-Output" : (_selectedBtEndpoint?.StateLabel ?? "Pair a Bluetooth headset");
+        float statusW = Math.Max(30f, (x + w - 84f) - afterBadgeX);
+        g.DrawText(status, afterBadgeX, y + 9.5f, statusW, 16f, 9.6f, p.TextMutedColor, ellipsis: true);
 
         if (_btEndpoints.Count > 1 && _selectedBtEndpoint != null)
         {
-            string dropText = $"{_selectedBtEndpoint.FriendlyName} ({(_selectedBtEndpoint.IsActive ? "Connected" : "Disconnected")})";
-            UiWidgets.DrawDropdownChip(g, _hits, "bt.sel", x + 48f, y + 25f, w - 134f, 21f, dropText, _hits.HoveredId == "bt.sel", p, OpenBtDevicePopup);
+            string dropText = $"{_selectedBtEndpoint.ShortName} · {(_selectedBtEndpoint.IsActive ? "Connected" : "Paired")}";
+            UiWidgets.DrawDropdownChip(g, _hits, "bt.sel", x + 52f, y + 27f, w - 142f, 21f, dropText, _hits.HoveredId == "bt.sel", p, OpenBtDevicePopup);
         }
         else
         {
-            string devName = _selectedBtEndpoint?.FriendlyName ?? "No Bluetooth audio devices paired";
-            g.DrawText(devName, x + 48f, y + 25f, w - 134f, 15f, 10.2f, p.TextSecondaryColor, ellipsis: true);
+            string devName = _selectedBtEndpoint?.ShortName ?? "No Bluetooth audio devices paired";
+            g.DrawText(devName, x + 52f, y + 27f, w - 142f, 15f, 10.2f, p.TextSecondaryColor, ellipsis: true);
         }
 
-        UiWidgets.DrawIconButton(g, _hits, "bt.mute", x + w - 76f, y + 12f, 24f, isMuted ? VectorGlyph.SpeakerMuted : VectorGlyph.Speaker, isMuted, _hits.HoveredId == "bt.mute", p, ToggleBtMute);
-        UiWidgets.DrawPillToggle(g, _hits, "bt.tog", x + w - 47f, y + 14f, isOn, _hits.HoveredId == "bt.tog", p, () => _ = (isOn ? TurnOffBluetoothAndRouteFallbackAsync() : ActivateBluetoothAsync()), enabled: true);
+        UiWidgets.DrawIconButton(g, _hits, "bt.mute", x + w - 80f, y + 14f, 24f, isMuted ? VectorGlyph.SpeakerMuted : VectorGlyph.Speaker, isMuted, _hits.HoveredId == "bt.mute", p, ToggleBtMute);
+        UiWidgets.DrawPillToggle(g, _hits, "bt.tog", x + w - 52f, y + 15f, isOn, _hits.HoveredId == "bt.tog", p, () =>
+        {
+            if (_selectedBtEndpoint != null && _mirror.IsRunning && _multiSelectedIds.Contains(_selectedBtEndpoint.Id)) ToggleMultiOption(_selectedBtEndpoint.Id);
+            else _ = (isOn ? TurnOffBluetoothAndRouteFallbackAsync() : ActivateBluetoothAsync());
+        }, enabled: true);
 
         if (isActive && _selectedBtEndpoint != null)
         {
-            g.DrawText("VOL", x + 11f, y + 48f, 28f, 18f, 9.2f, p.TextMutedColor, bold: true);
-            UiWidgets.DrawSlider(g, _hits, "bt.vol", x + 42f, y + 48f, w - 92f, _selectedBtEndpoint.VolumePercent, 0, 100, _hits.ActiveSliderId == "bt.vol", p,
+            g.DrawText("VOL", x + 13f, y + 51f, 28f, 18f, 9.2f, p.TextMutedColor, bold: true);
+            UiWidgets.DrawSlider(g, _hits, "bt.vol", x + 44f, y + 51f, w - 96f, _selectedBtEndpoint.VolumePercent, 0, 100, _hits.ActiveSliderId == "bt.vol", p,
                 v => SetEndpointVolumeUi(_selectedBtEndpoint.Id, (int)Math.Round(v)),
                 v => SetEndpointVolumeUi(_selectedBtEndpoint.Id, (int)Math.Round(v)));
-            g.DrawText($"{_selectedBtEndpoint.VolumePercent}%", x + w - 46f, y + 48f, 35f, 18f, 10.2f, p.TextSecondaryColor, bold: true, hAlign: 2);
+            g.DrawText($"{_selectedBtEndpoint.VolumePercent}%", x + w - 48f, y + 51f, 35f, 18f, 10.2f, p.TextSecondaryColor, bold: true, hAlign: 2);
 
-            g.FillRoundRect(x + 10f, y + 70f, w - 20f, 3f, 1.5f, p.TrackBgColor);
+            g.FillRoundRect(x + 14f, y + 73f, w - 28f, 3f, 1.5f, p.TrackBgColor);
             if (isOn && _smoothedOutLevel > 0.01)
             {
-                g.FillRoundRect(x + 10f, y + 70f, (float)((w - 20f) * Math.Clamp(_smoothedOutLevel, 0, 1)), 3f, 1.5f, p.TextPrimaryColor);
+                g.FillRoundRect(x + 14f, y + 73f, (float)((w - 28f) * Math.Clamp(_smoothedOutLevel, 0, 1)), 3f, 1.5f, p.AccentColor);
             }
         }
         else if (showConnectBtn)
         {
             string label = _selectedBtEndpoint != null ? $"Connect {_selectedBtEndpoint.ShortName}" : "Connect Bluetooth";
-            UiWidgets.DrawKeycapButton(g, _hits, "bt.conn", x + 10f, y + 46f, w - 20f, 22f, label, _hits.HoveredId == "bt.conn", p, () => _ = ActivateBluetoothAsync(), fontSize: 10f);
+            UiWidgets.DrawKeycapButton(g, _hits, "bt.conn", x + 14f, y + 50f, w - 28f, 22f, label, _hits.HoveredId == "bt.conn", p, () => _ = ActivateBluetoothAsync(), fontSize: 10f);
         }
 
         return y + h;
@@ -604,37 +626,63 @@ internal sealed partial class IslandWindow
     {
         if (_speakersEndpoint == null) return y;
         bool isActive = _speakersEndpoint.IsActive;
-        bool isOn = isActive && _speakersEndpoint.IsDefaultPlayback && !_speakersEndpoint.IsMuted;
+        bool isMirrored = IsOutputMirroredTarget(_speakersEndpoint);
+        bool isOn = IsOutputLiveInCard(_speakersEndpoint);
         bool isMuted = isActive && _speakersEndpoint.IsMuted;
-        float h = isActive ? 74f : 48f;
+        float h = isActive ? 80f : 52f;
 
-        if (isOn) g.DrawLine(x + 1f, y + 5f, x + 1f, y + h - 5f, p.AccentColor, 2.4f);
-
-        g.FillRoundRect(x + 10f, y + 9f, 30f, 30f, 6f, p.ElevatedColor);
-        g.DrawRoundRect(x + 10f, y + 9f, 30f, 30f, 6f, p.ControlBorderColor, 1f);
-        g.DrawGlyph(VectorGlyph.Speaker, x + 18f, y + 17f, 14f, isOn ? p.AccentColor : p.TextSecondaryColor);
+        g.FillRoundRect(x + 12f, y + 11f, 32f, 32f, 10f, isOn ? p.AccentBadgeBgColor : p.ElevatedColor);
+        g.DrawGlyph(VectorGlyph.Speaker, x + 21f, y + 20f, 14f, isOn ? p.AccentColor : p.TextSecondaryColor);
 
         string title = "Speakers";
         float titleW = g.MeasureText(title, 11.8f, 120f, bold: true).Width;
-        g.DrawText(title, x + 48f, y + 7f, titleW + 4f, 17f, 11.8f, p.TextPrimaryColor, bold: true);
-        float statusX = x + 48f + titleW + 8f;
-        g.DrawText(_speakersEndpoint.StateLabel, statusX, y + 7.5f, Math.Max(30f, (x + w - 80f) - statusX), 16f, 9.6f, p.TextMutedColor, ellipsis: true);
-        g.DrawText(_speakersEndpoint.FriendlyName, x + 48f, y + 25f, w - 134f, 15f, 10.2f, p.TextSecondaryColor, ellipsis: true);
-
-        UiWidgets.DrawIconButton(g, _hits, "spk.mute", x + w - 76f, y + 12f, 24f, isMuted ? VectorGlyph.SpeakerMuted : VectorGlyph.Speaker, isMuted, _hits.HoveredId == "spk.mute", p, ToggleSpeakersMute);
-        UiWidgets.DrawPillToggle(g, _hits, "spk.tog", x + w - 47f, y + 14f, isOn, _hits.HoveredId == "spk.tog", p, () =>
+        g.DrawText(title, x + 52f, y + 9f, titleW + 4f, 17f, 11.8f, p.TextPrimaryColor, bold: true);
+        float statusX = x + 52f + titleW + 8f;
+        if (isOn)
         {
-            if (isOn) { _router.SetMute(_speakersEndpoint.Id, true); SetStatus("Laptop speakers muted."); RefreshDevices(); }
-            else ActivateSpeakers();
+            string badge = isMirrored ? "MIRROR" : "ACTIVE";
+            UiWidgets.DrawBadge(g, statusX, y + 10f, badge, p, accent: true);
+            statusX += 58f;
+        }
+        string status = isMirrored ? "Playing via Multi-Output" : _speakersEndpoint.StateLabel;
+        g.DrawText(status, statusX, y + 9.5f, Math.Max(30f, (x + w - 84f) - statusX), 16f, 9.6f, p.TextMutedColor, ellipsis: true);
+        g.DrawText(AudioRouterService.CleanEndpointDisplayName(_speakersEndpoint.FriendlyName), x + 52f, y + 27f, w - 142f, 15f, 10.2f, p.TextSecondaryColor, ellipsis: true);
+
+        UiWidgets.DrawIconButton(g, _hits, "spk.mute", x + w - 80f, y + 14f, 24f, isMuted ? VectorGlyph.SpeakerMuted : VectorGlyph.Speaker, isMuted, _hits.HoveredId == "spk.mute", p, ToggleSpeakersMute);
+        UiWidgets.DrawPillToggle(g, _hits, "spk.tog", x + w - 52f, y + 15f, isOn, _hits.HoveredId == "spk.tog", p, () =>
+        {
+            if (_mirror.IsRunning && _multiSelectedIds.Contains(_speakersEndpoint.Id))
+            {
+                ToggleMultiOption(_speakersEndpoint.Id);
+            }
+            else if (isOn)
+            {
+                _router.SetMute(_speakersEndpoint.Id, true);
+                SetStatus("Laptop speakers muted.");
+                RefreshDevices();
+            }
+            else
+            {
+                ActivateSpeakers();
+            }
         });
 
         if (isActive)
         {
-            g.DrawText("VOL", x + 11f, y + 45f, 28f, 18f, 9.2f, p.TextMutedColor, bold: true);
-            UiWidgets.DrawSlider(g, _hits, "spk.vol", x + 42f, y + 45f, w - 92f, _speakersEndpoint.VolumePercent, 0, 100, _hits.ActiveSliderId == "spk.vol", p,
+            g.DrawText("VOL", x + 13f, y + 48f, 28f, 18f, 9.2f, p.TextMutedColor, bold: true);
+            UiWidgets.DrawSlider(g, _hits, "spk.vol", x + 44f, y + 48f, w - 96f, _speakersEndpoint.VolumePercent, 0, 100, _hits.ActiveSliderId == "spk.vol", p,
                 v => SetEndpointVolumeUi(_speakersEndpoint.Id, (int)Math.Round(v)),
                 v => SetEndpointVolumeUi(_speakersEndpoint.Id, (int)Math.Round(v)));
-            g.DrawText($"{_speakersEndpoint.VolumePercent}%", x + w - 46f, y + 45f, 35f, 18f, 10.2f, p.TextSecondaryColor, bold: true, hAlign: 2);
+            g.DrawText($"{_speakersEndpoint.VolumePercent}%", x + w - 48f, y + 48f, 35f, 18f, 10.2f, p.TextSecondaryColor, bold: true, hAlign: 2);
+
+            if (isOn)
+            {
+                g.FillRoundRect(x + 14f, y + 70f, w - 28f, 3f, 1.5f, p.TrackBgColor);
+                if (_smoothedOutLevel > 0.01)
+                {
+                    g.FillRoundRect(x + 14f, y + 70f, (float)((w - 28f) * Math.Clamp(_smoothedOutLevel, 0, 1)), 3f, 1.5f, p.AccentColor);
+                }
+            }
         }
 
         return y + h;
@@ -695,43 +743,43 @@ internal sealed partial class IslandWindow
     private float DrawMicsRack(GdiPlusContext g, float x, float y, float w, ThemePalette p)
     {
         float rackH = MeasureMicsRackHeight();
-        g.FillRoundRect(x, y, w, rackH, 8f, p.RackColor);
-        g.DrawRoundRect(x, y, w, rackH, 8f, p.BorderColor, 1f);
+        g.FillRoundRect(x, y, w, rackH, 16f, p.RackColor);
+        g.DrawRoundRect(x, y, w, rackH, 16f, p.BorderColor, 1f);
 
         float cy = y;
-        g.DrawText("Active Mic Level", x + 10f, cy + 7f, w - 66f, 16f, 10.6f, p.TextPrimaryColor, bold: true);
+        g.DrawText("Active Mic Level", x + 12f, cy + 7f, w - 68f, 16f, 10.6f, p.TextPrimaryColor, bold: true);
         var activeMic = GetActiveCaptureEndpoint();
         string micDb = activeMic == null ? "None" : activeMic.IsMuted ? "Muted" : $"{(int)Math.Round(_smoothedActiveMic * 100)}%";
-        g.DrawText(micDb, x + w - 54f, cy + 7f, 44f, 16f, 9.8f, p.AccentColor, bold: true, hAlign: 2);
-        g.FillRoundRect(x + 10f, cy + 27f, w - 20f, 3.5f, 1.75f, p.TrackBgColor);
+        g.DrawText(micDb, x + w - 56f, cy + 7f, 44f, 16f, 9.8f, p.AccentColor, bold: true, hAlign: 2);
+        g.FillRoundRect(x + 12f, cy + 27f, w - 24f, 3.5f, 1.75f, p.TrackBgColor);
         if (activeMic != null && !activeMic.IsMuted && _smoothedActiveMic > 0.01)
         {
-            g.FillRoundRect(x + 10f, cy + 27f, (float)((w - 20f) * Math.Clamp(_smoothedActiveMic, 0, 1)), 3.5f, 1.75f, p.AccentColor);
+            g.FillRoundRect(x + 12f, cy + 27f, (float)((w - 24f) * Math.Clamp(_smoothedActiveMic, 0, 1)), 3.5f, 1.75f, p.AccentColor);
         }
         cy += 38f;
 
         if (_auxMicEndpoint != null && (_settings.ShowAuxJackMic || _auxMicEndpoint.IsDefaultPlayback))
         {
-            g.DrawLine(x + 1f, cy, x + w - 1f, cy, p.DividerColor, 1f);
+            g.DrawLine(x + 12f, cy, x + w - 12f, cy, p.DividerColor, 1f);
             cy = DrawMicCard(g, x, cy, w, "AUX Mic", _auxMicEndpoint, "auxmic", null, p);
         }
 
         if (_btMicEndpoints.Count > 0 && _selectedBtMicEndpoint != null)
         {
-            g.DrawLine(x + 1f, cy, x + w - 1f, cy, p.DividerColor, 1f);
+            g.DrawLine(x + 12f, cy, x + w - 12f, cy, p.DividerColor, 1f);
             cy = DrawMicCard(g, x, cy, w, "Bluetooth Mic", _selectedBtMicEndpoint, "btmic",
                 _btMicEndpoints.Count > 1 ? OpenBtMicPopup : null, p, glyph: VectorGlyph.Bluetooth);
         }
 
         if (_builtInMicEndpoint != null)
         {
-            g.DrawLine(x + 1f, cy, x + w - 1f, cy, p.DividerColor, 1f);
+            g.DrawLine(x + 12f, cy, x + w - 12f, cy, p.DividerColor, 1f);
             cy = DrawMicCard(g, x, cy, w, "Laptop Mic", _builtInMicEndpoint, "builtinmic", null, p);
         }
 
         if (_otherMicEndpoints.Count > 0 && _selectedOtherMicEndpoint != null)
         {
-            g.DrawLine(x + 1f, cy, x + w - 1f, cy, p.DividerColor, 1f);
+            g.DrawLine(x + 12f, cy, x + w - 12f, cy, p.DividerColor, 1f);
             cy = DrawMicCard(g, x, cy, w, "Other Mic", _selectedOtherMicEndpoint, "othermics", OpenOtherMicPopup, p);
         }
 
@@ -749,32 +797,31 @@ internal sealed partial class IslandWindow
         bool showGain = ep.IsActive && ep.IsDefaultPlayback;
         float h = showGain ? 74f : 48f;
 
-        if (isOn) g.DrawLine(x + 1f, y + 5f, x + 1f, y + h - 5f, p.AccentColor, 2.4f);
-        g.FillRoundRect(x + 10f, y + 9f, 30f, 30f, 6f, p.ElevatedColor);
-        g.DrawRoundRect(x + 10f, y + 9f, 30f, 30f, 6f, p.ControlBorderColor, 1f);
-        g.DrawGlyph(glyph, x + 18f, y + 17f, 14f, isOn ? p.AccentColor : p.TextSecondaryColor);
+        g.FillRoundRect(x + 10f, y + 9f, 32f, 32f, 10f, isOn ? p.AccentBadgeBgColor : p.ElevatedColor);
+        g.DrawGlyph(glyph, x + 19f, y + 18f, 14f, isOn ? p.AccentColor : p.TextSecondaryColor);
 
         float titleW = g.MeasureText(label, 11.6f, 140f, bold: true).Width;
-        g.DrawText(label, x + 48f, y + 7f, titleW + 4f, 17f, 11.6f, p.TextPrimaryColor, bold: true);
-        float afterBadgeX = x + 48f + titleW + 8f;
+        g.DrawText(label, x + 50f, y + 7f, titleW + 4f, 17f, 11.6f, p.TextPrimaryColor, bold: true);
+        float afterBadgeX = x + 50f + titleW + 8f;
         if (isOn)
         {
             UiWidgets.DrawBadge(g, afterBadgeX, y + 8f, "LIVE", p, accent: true);
-            afterBadgeX += 40f;
+            afterBadgeX += 48f;
         }
-        g.DrawText(ep.StateLabel, afterBadgeX, y + 7.5f, Math.Max(30f, (x + w - 80f) - afterBadgeX), 16f, 9.6f, p.TextMutedColor, ellipsis: true);
+        g.DrawText(ep.StateLabel, afterBadgeX, y + 7.5f, Math.Max(30f, (x + w - 82f) - afterBadgeX), 16f, 9.6f, p.TextMutedColor, ellipsis: true);
 
+        string cleanSub = AudioRouterService.CleanEndpointDisplayName(ep.FriendlyName);
         if (dropdownOpen != null)
         {
-            UiWidgets.DrawDropdownChip(g, _hits, $"{idPrefix}.sel", x + 48f, y + 25f, w - 134f, 20f, ep.FriendlyName, _hits.HoveredId == $"{idPrefix}.sel", p, dropdownOpen);
+            UiWidgets.DrawDropdownChip(g, _hits, $"{idPrefix}.sel", x + 50f, y + 25f, w - 138f, 20f, cleanSub, _hits.HoveredId == $"{idPrefix}.sel", p, dropdownOpen);
         }
         else
         {
-            g.DrawText(ep.FriendlyName, x + 48f, y + 25f, w - 134f, 15f, 10.2f, p.TextSecondaryColor, ellipsis: true);
+            g.DrawText(cleanSub, x + 50f, y + 25f, w - 138f, 15f, 10.2f, p.TextSecondaryColor, ellipsis: true);
         }
 
-        UiWidgets.DrawIconButton(g, _hits, $"{idPrefix}.mute", x + w - 76f, y + 12f, 24f, ep.IsMuted ? VectorGlyph.SpeakerMuted : VectorGlyph.Speaker, ep.IsMuted, _hits.HoveredId == $"{idPrefix}.mute", p, () => ToggleEndpointMute(ep));
-        UiWidgets.DrawPillToggle(g, _hits, $"{idPrefix}.tog", x + w - 47f, y + 14f, isOn, _hits.HoveredId == $"{idPrefix}.tog", p, () => ToggleMicActivation(ep), enabled: ep.IsActive || ep.IsDisabled);
+        UiWidgets.DrawIconButton(g, _hits, $"{idPrefix}.mute", x + w - 78f, y + 12f, 24f, ep.IsMuted ? VectorGlyph.SpeakerMuted : VectorGlyph.Speaker, ep.IsMuted, _hits.HoveredId == $"{idPrefix}.mute", p, () => ToggleEndpointMute(ep));
+        UiWidgets.DrawPillToggle(g, _hits, $"{idPrefix}.tog", x + w - 49f, y + 13f, isOn, _hits.HoveredId == $"{idPrefix}.tog", p, () => ToggleMicActivation(ep), enabled: ep.IsActive || ep.IsDisabled);
 
         if (showGain)
         {
@@ -791,8 +838,8 @@ internal sealed partial class IslandWindow
     {
         float listH = _appRows.Count == 0 ? 52f : Math.Min(230f, _appRows.Count * 66f);
         float cardH = 72f + listH;
-        g.FillRoundRect(x, y, w, cardH, 8f, p.RackColor);
-        g.DrawRoundRect(x, y, w, cardH, 8f, p.BorderColor, 1f);
+        g.FillRoundRect(x, y, w, cardH, 16f, p.RackColor);
+        g.DrawRoundRect(x, y, w, cardH, 16f, p.BorderColor, 1f);
 
         string title = "Dual Split";
         float titleW = g.MeasureText(title, 11.6f, 120f, bold: true).Width;
@@ -856,23 +903,25 @@ internal sealed partial class IslandWindow
     private void DrawMediaPage(GdiPlusContext g, float x, float y, float w, ThemePalette p)
     {
         float cardH = CalculateMediaCardHeight();
-        g.FillRoundRect(x, y, w, cardH, 8f, p.RackColor);
-        g.DrawRoundRect(x, y, w, cardH, 8f, p.BorderColor, 1f);
+        g.FillRoundRect(x, y, w, cardH, 16f, p.RackColor);
+        g.DrawRoundRect(x, y, w, cardH, 16f, p.BorderColor, 1f);
 
-        float padY = y + 10f;
-        float artX = x + 10f;
-        DrawArtworkBox(g, _lastMedia.Thumbnail, artX, padY, 54f, 6f, p.ElevatedColor, p.TextSecondaryColor);
+        float padY = y + 12f;
+        float artX = x + 12f;
+        DrawArtworkBox(g, _lastMedia.Thumbnail, artX, padY, 56f, 12f, p.ElevatedColor, p.TextSecondaryColor);
 
-        float metaX = artX + 64f;
-        float metaW = w - 84f;
+        float metaX = artX + 66f;
+        float metaW = w - 88f;
 
         string srcTag = string.IsNullOrWhiteSpace(_lastMedia.SourceApp) ? "READY" : _lastMedia.SourceApp.ToUpperInvariant();
         if (_lastMedia.IsPlaying) srcTag = "PLAYING";
         g.DrawText(srcTag, metaX, padY, 92f, 16f, 9.2f, _lastMedia.IsPlaying ? p.AccentColor : p.TextMutedColor, bold: true, ellipsis: true);
 
-        UiWidgets.DrawKeycapButton(g, _hits, "med.sp", x + w - 170f, padY - 1f, 54f, 20f, "Spotify", _hits.HoveredId == "med.sp", p, () => SetPreferredMusicApp(false), accentTint: !_settings.UseYouTubeMusicDefault, fontSize: 9f);
-        UiWidgets.DrawKeycapButton(g, _hits, "med.ym", x + w - 112f, padY - 1f, 58f, 20f, "YT Music", _hits.HoveredId == "med.ym", p, () => SetPreferredMusicApp(true), accentTint: _settings.UseYouTubeMusicDefault, fontSize: 9f);
-        UiWidgets.DrawKeycapButton(g, _hits, "med.open", x + w - 50f, padY - 1f, 40f, 20f, "Open", _hits.HoveredId == "med.open", p, ToggleMusicWindowVisibility, fontSize: 9f);
+        var prefKind = _settings.UseYouTubeMusicDefault ? MusicAppKind.YouTubeMusic : MusicAppKind.Spotify;
+        string openHideLabel = _musicApp?.IsAnyWindowVisible(prefKind) == true ? "Hide" : "Open";
+        UiWidgets.DrawKeycapButton(g, _hits, "med.sp", x + w - 172f, padY - 1f, 54f, 21f, "Spotify", _hits.HoveredId == "med.sp", p, () => SetPreferredMusicApp(false), accentTint: !_settings.UseYouTubeMusicDefault, fontSize: 9f);
+        UiWidgets.DrawKeycapButton(g, _hits, "med.ym", x + w - 114f, padY - 1f, 58f, 21f, "YT Music", _hits.HoveredId == "med.ym", p, () => SetPreferredMusicApp(true), accentTint: _settings.UseYouTubeMusicDefault, fontSize: 9f);
+        UiWidgets.DrawKeycapButton(g, _hits, "med.open", x + w - 52f, padY - 1f, 40f, 21f, openHideLabel, _hits.HoveredId == "med.open", p, ToggleMusicWindowVisibility, fontSize: 9f);
 
         string title = _lastMedia.HasSession && !string.IsNullOrWhiteSpace(_lastMedia.Title)
             ? _lastMedia.Title
@@ -915,30 +964,30 @@ internal sealed partial class IslandWindow
         g.DrawText(durTxt, x + w - 74f, scrubY + 17f, 64f, 14f, 9.6f, p.TextMutedColor, hAlign: 2);
 
         // Transport Controls Row
-        float trY = scrubY + 35f;
+        float trY = scrubY + 34f;
         float midX = x + w * 0.5f;
-        UiWidgets.DrawIconButton(g, _hits, "med.prev", midX - 64f, trY + 3f, 36f, VectorGlyph.Prev, false, _hits.HoveredId == "med.prev", p, () => _ = _media.PreviousPreferredAsync(_settings.UseYouTubeMusicDefault));
-        UiWidgets.DrawIconButton(g, _hits, "med.play", midX - 21f, trY, 42f, _lastMedia.IsPlaying ? VectorGlyph.Pause : VectorGlyph.Play, true, _hits.HoveredId == "med.play", p, () => _ = HandlePlayPauseOrLaunchAsync());
-        UiWidgets.DrawIconButton(g, _hits, "med.next", midX + 28f, trY + 3f, 36f, VectorGlyph.Next, false, _hits.HoveredId == "med.next", p, () => _ = _media.NextPreferredAsync(_settings.UseYouTubeMusicDefault));
+        UiWidgets.DrawIconButton(g, _hits, "med.prev", midX - 66f, trY + 4f, 36f, VectorGlyph.Prev, false, _hits.HoveredId == "med.prev", p, () => _ = _media.PreviousPreferredAsync(_settings.UseYouTubeMusicDefault));
+        UiWidgets.DrawIconButton(g, _hits, "med.play", midX - 22f, trY, 44f, _lastMedia.IsPlaying ? VectorGlyph.Pause : VectorGlyph.Play, true, _hits.HoveredId == "med.play", p, () => _ = HandlePlayPauseOrLaunchAsync(), heroCircle: true);
+        UiWidgets.DrawIconButton(g, _hits, "med.next", midX + 30f, trY + 4f, 36f, VectorGlyph.Next, false, _hits.HoveredId == "med.next", p, () => _ = _media.NextPreferredAsync(_settings.UseYouTubeMusicDefault));
 
-        UiWidgets.DrawKeycapButton(g, _hits, "med.lyrics", x + w - 68f, trY + 8f, 58f, 26f, "Lyrics", _hits.HoveredId == "med.lyrics", p, ToggleLyricsPanel, accentTint: _lyricsOpen, fontSize: 10f);
+        UiWidgets.DrawKeycapButton(g, _hits, "med.lyrics", x + w - 70f, trY + 9f, 58f, 26f, "Lyrics", _hits.HoveredId == "med.lyrics", p, ToggleLyricsPanel, accentTint: _lyricsOpen, fontSize: 10f);
 
-        float nextY = trY + 46f;
+        float nextY = trY + 48f;
 
         if (_missingAppVisible)
         {
-            g.FillRoundRect(x + 10f, nextY, w - 20f, 48f, 6f, p.WellColor);
-            g.DrawRoundRect(x + 10f, nextY, w - 20f, 48f, 6f, p.AccentColor, 1f);
-            g.DrawText(_missingAppTitle, x + 18f, nextY + 6f, w - 130f, 15f, 10.6f, p.TextPrimaryColor, bold: true, ellipsis: true);
-            g.DrawText(_missingAppBody, x + 18f, nextY + 23f, w - 130f, 18f, 9.6f, p.TextSecondaryColor, ellipsis: true);
-            UiWidgets.DrawKeycapButton(g, _hits, "med.miss.go", x + w - 104f, nextY + 13f, 64f, 22f, _missingAppActionLabel, _hits.HoveredId == "med.miss.go", p, ExecuteMissingAppAction, fontSize: 9.6f);
-            UiWidgets.DrawIconButton(g, _hits, "med.miss.x", x + w - 36f, nextY + 13f, 22f, VectorGlyph.Close, false, _hits.HoveredId == "med.miss.x", p, DismissMissingAppCard);
+            g.FillRoundRect(x + 12f, nextY, w - 24f, 48f, 12f, p.WellColor);
+            g.DrawRoundRect(x + 12f, nextY, w - 24f, 48f, 12f, p.AccentColor, 1f);
+            g.DrawText(_missingAppTitle, x + 20f, nextY + 6f, w - 134f, 15f, 10.6f, p.TextPrimaryColor, bold: true, ellipsis: true);
+            g.DrawText(_missingAppBody, x + 20f, nextY + 23f, w - 134f, 18f, 9.6f, p.TextSecondaryColor, ellipsis: true);
+            UiWidgets.DrawKeycapButton(g, _hits, "med.miss.go", x + w - 106f, nextY + 13f, 64f, 22f, _missingAppActionLabel, _hits.HoveredId == "med.miss.go", p, ExecuteMissingAppAction, fontSize: 9.6f);
+            UiWidgets.DrawIconButton(g, _hits, "med.miss.x", x + w - 38f, nextY + 13f, 22f, VectorGlyph.Close, false, _hits.HoveredId == "med.miss.x", p, DismissMissingAppCard);
             nextY += 54f;
         }
 
         if (_lyricsOpen)
         {
-            nextY = DrawLyricsPanel(g, x + 10f, nextY, w - 20f, p);
+            nextY = DrawLyricsPanel(g, x + 12f, nextY, w - 24f, p);
         }
         else
         {
@@ -946,21 +995,19 @@ internal sealed partial class IslandWindow
         }
 
         // Output Route footer inside Media Deck
-        float sepY = y + cardH - 42f;
-        g.DrawLine(x + 1f, sepY, x + w - 1f, sepY, p.DividerColor, 1f);
-        g.FillRoundRect(x + 10f, sepY + 8f, 26f, 26f, 5f, p.ElevatedColor);
-        g.DrawRoundRect(x + 10f, sepY + 8f, 26f, 26f, 5f, p.ControlBorderColor, 1f);
-        g.DrawGlyph(VectorGlyph.Headphones, x + 16.5f, sepY + 14.5f, 13f, p.TextPrimaryColor);
-        g.DrawText("OUTPUT ROUTE", x + 44f, sepY + 6f, 130f, 13f, 8.8f, p.TextMutedColor, bold: true);
-        g.DrawText(_lastRouteLabel, x + 44f, sepY + 19f, w - 122f, 17f, 11f, p.TextPrimaryColor, bold: true, ellipsis: true);
-        UiWidgets.DrawKeycapButton(g, _hits, "med.swap", x + w - 74f, sepY + 8f, 64f, 25f, "Swap", _hits.HoveredId == "med.swap", p, () => _ = ToggleQuickRouteAsync(), glyph: VectorGlyph.Swap, fontSize: 10f);
+        float sepY = y + cardH - 44f;
+        g.DrawLine(x + 12f, sepY, x + w - 12f, sepY, p.DividerColor, 1f);
+        g.FillRoundRect(x + 12f, sepY + 9f, 28f, 28f, 9f, p.ElevatedColor);
+        g.DrawGlyph(VectorGlyph.Headphones, x + 19.5f, sepY + 16.5f, 13f, p.AccentColor);
+        g.DrawText("OUTPUT ROUTE", x + 48f, sepY + 7f, 130f, 13f, 8.8f, p.TextMutedColor, bold: true);
+        g.DrawText(_lastRouteLabel, x + 48f, sepY + 20f, w - 128f, 17f, 11f, p.TextPrimaryColor, bold: true, ellipsis: true);
+        UiWidgets.DrawKeycapButton(g, _hits, "med.swap", x + w - 76f, sepY + 9f, 64f, 26f, "Swap", _hits.HoveredId == "med.swap", p, () => _ = ToggleQuickRouteAsync(), glyph: VectorGlyph.Swap, fontSize: 10f);
     }
 
     private float DrawLyricsPanel(GdiPlusContext g, float x, float y, float w, ThemePalette p)
     {
         const float panelH = 180f;
-        g.FillRoundRect(x, y, w, panelH, 6f, p.DeepWellColor);
-        g.DrawRoundRect(x, y, w, panelH, 6f, p.BorderColor, 1f);
+        g.FillRoundRect(x, y, w, panelH, 12f, p.DeepWellColor);
 
         float rx = x + 9f;
         float ry = y + 7f;
@@ -1067,14 +1114,14 @@ internal sealed partial class IslandWindow
     private void DrawBatteryPowerPage(GdiPlusContext g, float x, float y, float w, ThemePalette p)
     {
         bool showTopRow = _settings.ShowLaptopBattery || _settings.ShowBluetoothBatteries;
-        float topCardH = showTopRow && _settings.ShowSystemStats ? 202f : 124f;
-        g.FillRoundRect(x, y, w, topCardH, 8f, p.RackColor);
-        g.DrawRoundRect(x, y, w, topCardH, 8f, p.BorderColor, 1f);
+        float topCardH = showTopRow && _settings.ShowSystemStats ? 214f : 132f;
+        g.FillRoundRect(x, y, w, topCardH, 16f, p.RackColor);
+        g.DrawRoundRect(x, y, w, topCardH, 16f, p.BorderColor, 1f);
 
-        float cy = y + 9f;
-        g.DrawText("POWER & DEVICES", x + 10f, cy + 2f, w - 110f, 15f, 9.6f, p.TextMutedColor, bold: true);
-        UiWidgets.DrawKeycapButton(g, _hits, "pwr.dvd", x + w - 90f, cy - 1f, 80f, 22f, "DVD Sleep", _hits.HoveredId == "pwr.dvd", p, StartDvdScreensaver, fontSize: 9.4f);
-        cy += 26f;
+        float cy = y + 11f;
+        g.DrawText("POWER & DEVICES", x + 14f, cy + 2f, w - 114f, 15f, 9.6f, p.TextMutedColor, bold: true);
+        UiWidgets.DrawKeycapButton(g, _hits, "pwr.dvd", x + w - 92f, cy - 1f, 80f, 22f, "DVD Sleep", _hits.HoveredId == "pwr.dvd", p, StartDvdScreensaver, fontSize: 9.4f);
+        cy += 27f;
 
         if (showTopRow)
         {
@@ -1107,8 +1154,8 @@ internal sealed partial class IslandWindow
         {
             if (showTopRow)
             {
-                g.DrawLine(x + 1f, cy, x + w - 1f, cy, p.DividerColor, 1f);
-                cy += 9f;
+                g.DrawLine(x + 14f, cy, x + w - 14f, cy, p.DividerColor, 1f);
+                cy += 11f;
             }
             UiWidgets.DrawCircularGauge(g, x + 40f, cy, 48f, _ramPct, p.TextSecondaryColor, "RAM", $"{(int)Math.Round(_ramPct)}%", p);
             UiWidgets.DrawCircularGauge(g, x + 104f, cy, 48f, _cpuPct, p.AccentColor, "CPU", $"{(int)Math.Round(_cpuPct)}%", p);
@@ -1122,8 +1169,8 @@ internal sealed partial class IslandWindow
         {
             float rowsH = _displayRows.Count == 0 ? 28f : Math.Min(164f, _displayRows.Count * 46f);
             float cardH = 38f + rowsH;
-            g.FillRoundRect(x, y, w, cardH, 8f, p.RackColor);
-            g.DrawRoundRect(x, y, w, cardH, 8f, p.BorderColor, 1f);
+            g.FillRoundRect(x, y, w, cardH, 16f, p.RackColor);
+            g.DrawRoundRect(x, y, w, cardH, 16f, p.BorderColor, 1f);
 
             g.DrawText("SCREEN BRIGHTNESS", x + 10f, y + 9f, w - 92f, 15f, 9.6f, p.TextMutedColor, bold: true);
             UiWidgets.DrawKeycapButton(g, _hits, "disp.ref", x + w - 76f, y + 7f, 66f, 20f, "Refresh", _hits.HoveredId == "disp.ref", p, () => _ = RefreshDisplaysBrightnessAsync(), fontSize: 9.2f);
@@ -1172,8 +1219,8 @@ internal sealed partial class IslandWindow
     private void DrawCustomizeDrawer(GdiPlusContext g, float x, float y, float w, float maxBodyH, ThemePalette p)
     {
         float bodyH = Math.Min(390f, Math.Max(230f, maxBodyH - 40f));
-        g.FillRoundRect(x, y, w, bodyH, 8f, p.RackColor);
-        g.DrawRoundRect(x, y, w, bodyH, 8f, p.BorderColor, 1f);
+        g.FillRoundRect(x, y, w, bodyH, 16f, p.RackColor);
+        g.DrawRoundRect(x, y, w, bodyH, 16f, p.BorderColor, 1f);
 
         _customizeViewportRect = new UiRect(x + 1f, y + 1f, w - 2f, bodyH - 2f);
         const float totalCustH = 486f;
@@ -1269,18 +1316,21 @@ internal sealed partial class IslandWindow
     {
         string id = $"ac.{preset}";
         bool active = _settings.Accent == preset;
-        UiColor bg = active ? p.AccentBadgeBgColor : (_hits.HoveredId == id ? p.ControlHoverColor : p.WellColor);
-        g.FillRoundRect(x, y, w, 22f, 5f, bg);
-        g.DrawRoundRect(x, y, w, 22f, 5f, active ? p.AccentColor : p.ControlBorderColor, 1f);
-        g.FillRoundRect(x + (w - 18f) * 0.5f, y + 7.5f, 18f, 7f, 2f, swatch);
-        _hits.AddButton(id, new UiRect(x, y, w, 22f), () => ApplyAccentPreset(preset));
+        UiColor bg = active ? p.AccentBadgeBgColor : (_hits.HoveredId == id ? p.ControlHoverColor : p.ElevatedColor);
+        g.FillRoundRect(x, y, w, 24f, 12f, bg);
+        if (active)
+        {
+            g.DrawRoundRect(x, y, w, 24f, 12f, p.AccentColor.WithAlpha(165), 1f);
+        }
+        g.FillEllipse(x + (w - 11f) * 0.5f, y + 6.5f, 11f, 11f, swatch);
+        _hits.AddButton(id, new UiRect(x, y, w, 24f), () => ApplyAccentPreset(preset));
     }
 
     private float DrawUpdateBanner(GdiPlusContext g, float x, float y, float w, ThemePalette p)
     {
         float h = _updateInstalling ? 54f : 46f;
-        g.FillRoundRect(x, y, w, h, 7f, p.RackColor);
-        g.DrawRoundRect(x, y, w, h, 7f, p.AccentColor, 1f);
+        g.FillRoundRect(x, y, w, h, 14f, p.RackColor);
+        g.DrawRoundRect(x, y, w, h, 14f, p.AccentColor.WithAlpha(165), 1f);
         g.DrawText(_updateBannerTitle, x + 10f, y + 7f, w - 98f, 16f, 11f, p.TextPrimaryColor, bold: true, ellipsis: true);
         g.DrawText(_updateBannerSub, x + 10f, y + 24f, w - 98f, 15f, 9.6f, p.TextMutedColor, ellipsis: true);
 
@@ -1298,45 +1348,45 @@ internal sealed partial class IslandWindow
 
     private double CalculateExpandedDeckHeight()
     {
-        double topChrome = 10 + 36 + 38 + 10; // padding + header + mode switcher + bottom padding
+        double topChrome = 12 + 40 + 41 + 12; // padding + header + mode switcher + bottom padding
         if (_isCustomizing)
         {
-            return (10 + 36 + 10) + 428;
+            return (12 + 40 + 12) + 428;
         }
         if (_activePage == IslandPage.Audio)
         {
             double updateH = _updateBannerVisible ? (_updateInstalling ? 61 : 53) : 0;
-            double subTabH = 35;
+            double subTabH = 39;
             double bodyH = _activeAudioSubTab switch
             {
-                AudioSubTab.Outputs => MeasureOutputsRackHeight() + 7,
+                AudioSubTab.Outputs => MeasureOutputsRackHeight() + 10,
                 AudioSubTab.Mics => MeasureMicsRackHeight() + 31,
-                _ => (_appRows.Count == 0 ? 124 : 72 + Math.Min(230, _appRows.Count * 66)) + 7
+                _ => (_appRows.Count == 0 ? 124 : 72 + Math.Min(230, _appRows.Count * 66)) + 10
             };
-            double statusH = 48;
-            return Math.Max(230, topChrome + updateH + subTabH + bodyH + statusH);
+            double statusH = 52;
+            return Math.Max(240, topChrome + updateH + subTabH + bodyH + statusH);
         }
         if (_activePage == IslandPage.Media)
         {
-            return Math.Max(250, topChrome + CalculateMediaCardHeight());
+            return Math.Max(256, topChrome + CalculateMediaCardHeight());
         }
         else // Power & Displays
         {
             bool showTopRow = _settings.ShowLaptopBattery || _settings.ShowBluetoothBatteries;
-            double topCard = (showTopRow && _settings.ShowSystemStats ? 202 : 124) + 7;
+            double topCard = (showTopRow && _settings.ShowSystemStats ? 214 : 132) + 10;
             double brightH = _settings.ShowScreenBrightness
                 ? 38 + (_displayRows.Count == 0 ? 28 : Math.Min(164, _displayRows.Count * 46)) + 6
                 : 0;
-            return Math.Max(220, topChrome + topCard + brightH);
+            return Math.Max(228, topChrome + topCard + brightH);
         }
     }
 
     private float MeasureOutputsRackHeight()
     {
-        float h = _auxEndpoint is { IsActive: true } ? 80f : 48f;
-        h += _selectedBtEndpoint is { IsActive: true } ? 82f : (_btEndpoints.Count > 0 ? 76f : 72f);
+        float h = _auxEndpoint is { IsActive: true } ? 84f : 52f;
+        h += _selectedBtEndpoint is { IsActive: true } ? 86f : (_btEndpoints.Count > 0 ? 80f : 76f);
         if (_settings.ShowSpeakersCard && _speakersEndpoint != null)
-            h += _speakersEndpoint.IsActive ? 74f : 48f;
+            h += _speakersEndpoint.IsActive ? 80f : 52f;
         if (_settings.ShowMultiOutput && _multiOptions.Count > 1)
         {
             int rows = (_multiOptions.Count + 1) / 2;
@@ -1379,15 +1429,15 @@ internal sealed partial class IslandWindow
     {
         var activeMic = GetActiveCaptureEndpoint();
         string micLabel = activeMic == null
-            ? "MIC OFF"
+            ? "Mic Off"
             : activeMic.Category switch
             {
-                AudioCategory.AuxWired => "AUX MIC",
-                AudioCategory.Bluetooth => $"MIC · {activeMic.ShortName}",
-                AudioCategory.BuiltInSpeakers => "SPK",
-                _ => "OUT"
+                AudioCategory.AuxWired => "AUX Mic",
+                AudioCategory.Bluetooth => $"Mic · {activeMic.ShortName}",
+                AudioCategory.BuiltInMic => "Laptop Mic",
+                _ => activeMic.ShortName
             };
-        return activeMic?.IsMuted == true ? $"{micLabel} · MUTED" : micLabel;
+        return activeMic?.IsMuted == true ? $"{micLabel} · Muted" : micLabel;
     }
 
     private static void DrawArtworkBox(GdiPlusContext g, GdiPlusThumbnail? thumb, float x, float y, float size, float radius, UiColor bg, UiColor iconColor)
@@ -1402,7 +1452,7 @@ internal sealed partial class IslandWindow
             float gs = Math.Max(11f, size * 0.44f);
             g.DrawGlyph(VectorGlyph.Music, x + (size - gs) * 0.5f, y + (size - gs) * 0.5f, gs, iconColor);
         }
-        g.DrawRoundRect(x, y, size, size, radius, UiColor.FromArgb(40, 255, 255, 255), 1f);
+        g.DrawRoundRect(x, y, size, size, radius, UiColor.FromArgb(24, 255, 255, 255), 1f);
     }
 
     private void TogglePinOpen()

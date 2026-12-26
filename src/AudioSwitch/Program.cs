@@ -78,17 +78,9 @@ internal static class Program
             return 0;
         }
 
-        if (!isSmokeTest && !isPortable && !InstallerService.VerifyInstalledBinaryIntegrity())
+        if (!isSmokeTest && !isPortable)
         {
-            bool proceed = NativeDialogHelper.ConfirmYesNo(
-                "AuxHop detected that its installed binary was modified outside the installer (SHA-256 / DPAPI seal mismatch).\n\n" +
-                "Continue launching anyway?",
-                "AuxHop: File Integrity Warning",
-                warning: true);
-            if (!proceed)
-            {
-                return 1;
-            }
+            InstallerService.CleanupLegacyInstallSeal();
         }
 
         Version currentVersion = UpdateService.CurrentVersion;
