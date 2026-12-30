@@ -150,6 +150,7 @@ internal sealed partial class IslandWindow : IDisposable
     private readonly UiTimer _telemetryTimer = new() { IntervalMs = 2500 };
     private readonly UiTimer _mediaProgressTimer = new() { IntervalMs = 250 };
     private readonly UiTimer _pillVolumeHudTimer = new() { IntervalMs = 1350 };
+    private readonly UiTimer _pillBoostHudTimer = new() { IntervalMs = 2200 };
     private readonly UiTimer _brightnessSaveDebounceTimer = new() { IntervalMs = 350 };
     private readonly UiTimer _focusSyncTimer = new() { IntervalMs = 120 };
     private readonly UiTimer _springTimer = new() { IntervalMs = 15 };
@@ -289,10 +290,13 @@ internal sealed partial class IslandWindow : IDisposable
     private string _lastRouteLabel = "AUX";
     private string? _pillVolumeHudText;
     private bool _isPillVolumePeek;
+    private string? _pillBoostHudTitle;
+    private string? _pillBoostHudSub;
     private string _statusBannerText = "Drag dock header to reposition · scroll wheel switches islands";
 
     // Power & Display telemetry state
     private bool _telemetryRefreshInFlight;
+    private bool _boostInFlight;
     private bool _displayRefreshInFlight;
     private bool _hasPendingBrightnessSave;
     private bool _hasRestoredBrightnessOnBoot;
@@ -301,6 +305,7 @@ internal sealed partial class IslandWindow : IDisposable
     private string _laptopBatSubText = "Checking...";
     private double _ramPct;
     private double _cpuPct;
+    private string _boostStatusText = "Trim idle RAM & quiet background helpers";
     private string _clockText = DateTime.Now.ToString("h:mm tt");
     private string _dateText = DateTime.Now.ToString("ddd, MMM d");
     private List<BluetoothBatteryInfo> _btBatteries = new();
@@ -394,6 +399,14 @@ internal sealed partial class IslandWindow : IDisposable
         _mediaProgressTimer.Tick += (_, _) => UpdateMediaProgressState();
 
         _pillVolumeHudTimer.Tick += (_, _) => ClearPillVolumeHud(collapseIfPeek: true);
+
+        _pillBoostHudTimer.Tick += (_, _) =>
+        {
+            _pillBoostHudTimer.Stop();
+            _pillBoostHudTitle = null;
+            _pillBoostHudSub = null;
+            Render();
+        };
 
         _brightnessSaveDebounceTimer.Tick += (_, _) => FlushPendingBrightnessSave();
 
@@ -735,6 +748,9 @@ internal sealed partial class IslandWindow : IDisposable
         _pillVolumeHudTimer.Stop();
         _isPillVolumePeek = false;
         _pillVolumeHudText = null;
+        _pillBoostHudTimer.Stop();
+        _pillBoostHudTitle = null;
+        _pillBoostHudSub = null;
         _collapseCooldownUntilTicks = Environment.TickCount64 + 450;
         _lyricsEdit.Hide();
         _popupMenu.Hide();
@@ -1464,6 +1480,7 @@ internal sealed partial class IslandWindow : IDisposable
         _telemetryTimer.Stop();
         _mediaProgressTimer.Stop();
         _pillVolumeHudTimer.Stop();
+        _pillBoostHudTimer.Stop();
         _brightnessSaveDebounceTimer.Stop();
         _focusSyncTimer.Stop();
         FlushPendingBrightnessSave();
@@ -1522,6 +1539,7 @@ internal sealed partial class IslandWindow : IDisposable
         _smoothedOutLevel = prevSmooth;
         _eq1 = prevEq[0]; _eq2 = prevEq[1]; _eq3 = prevEq[2]; _eq4 = prevEq[3]; _eq5 = prevEq[4];
         Capture("02_CompactPill", IslandState.CompactPill, IslandPage.Audio, AudioSubTab.Outputs, false, PillWidth);
+        Capture("02b_CompactPillPower", IslandState.CompactPill, IslandPage.Battery, AudioSubTab.Outputs, false, PillWidth);
         Capture("03_AudioOutputs", IslandState.ExpandedDeck, IslandPage.Audio, AudioSubTab.Outputs, false, ExpandedWidth);
         Capture("04_AudioMics", IslandState.ExpandedDeck, IslandPage.Audio, AudioSubTab.Mics, false, ExpandedWidth);
         Capture("05_MediaLyrics", IslandState.ExpandedDeck, IslandPage.Media, AudioSubTab.Outputs, false, ExpandedWidth);

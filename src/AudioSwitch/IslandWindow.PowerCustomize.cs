@@ -120,6 +120,77 @@ internal sealed partial class IslandWindow
         UpdatePeakSamplerTargets();
     }
 
+    private async Task RunSystemBoostAsync()
+    {
+        if (_boostInFlight) return;
+        _boostInFlight = true;
+        _pillBoostHudTimer.Stop();
+        _pillBoostHudTitle = "Boosting...";
+        _pillBoostHudSub = "Trimming RAM & helpers";
+        _boostStatusText = "Boosting idle apps & freeing RAM...";
+        Render();
+
+        try
+        {
+            var protectedPids = new HashSet<int>();
+            try
+            {
+                foreach (var app in _appRouter.GetRunningAudioApps())
+                {
+                    if (!app.IsAudioActive) continue;
+                    foreach (int pid in app.ProcessIds)
+                    {
+                        protectedPids.Add(pid);
+                    }
+                }
+            }
+            catch
+            {
+            }
+
+            var protectedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (_lastMedia.HasSession && _lastMedia.IsPlaying)
+            {
+                protectedNames.Add("spotify");
+                protectedNames.Add("youtube music");
+                protectedNames.Add("ytmdesktop");
+                protectedNames.Add("pear-desktop");
+                protectedNames.Add("youtube music desktop app");
+            }
+
+            var result = await Task.Run(() => SystemBoostService.RunSmartBoost(protectedPids, protectedNames));
+            _ramPct = result.RamAfterPct;
+            _cpuPct = result.CpuAfterPct;
+            _boostStatusText = result.SummaryText;
+
+            long freedMb = Math.Max(result.AvailRamGainedMb, result.WorkingSetTrimmedMb);
+            _pillBoostHudTitle = freedMb > 0 ? $"+{freedMb} MB RAM" : "Boosted";
+            var pillParts = new List<string>(3);
+            if (result.TrimmedProcessCount > 0) pillParts.Add($"{result.TrimmedProcessCount} trim");
+            if (result.ThrottledProcessCount > 0) pillParts.Add($"{result.ThrottledProcessCount} Eco");
+            if (result.ClosedProcessCount > 0) pillParts.Add($"{result.ClosedProcessCount} closed");
+            _pillBoostHudSub = pillParts.Count > 0 ? string.Join(" · ", pillParts) : "System already tuned";
+            _pillBoostHudTimer.Stop();
+            _pillBoostHudTimer.Start();
+
+            SetStatus(result.SummaryText);
+        }
+        catch (Exception ex)
+        {
+            _boostStatusText = $"Boost failed: {ex.Message}";
+            _pillBoostHudTitle = "Boost failed";
+            _pillBoostHudSub = ex.Message;
+            _pillBoostHudTimer.Stop();
+            _pillBoostHudTimer.Start();
+            SetStatus(_boostStatusText);
+        }
+        finally
+        {
+            _boostInFlight = false;
+            Render();
+        }
+    }
+
     private void ApplyThemePreset(SurfaceTheme theme)
     {
         _settings.Theme = theme;

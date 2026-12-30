@@ -415,6 +415,12 @@ internal static class Program
             Console.WriteLine($"  [{typeTag}] {d.Name} ({d.Id}) | {status}");
         }
 
+        var boostPlan = SystemBoostService.InspectBoostCandidates();
+        Console.WriteLine(
+            $"BoostDryRun: SessionProcs={boostPlan.TotalSessionProcesses} | Protected={boostPlan.ProtectedProcesses} | " +
+            $"TrimCandidates={boostPlan.TrimCandidates} | EcoQosCandidates={boostPlan.EcoQosCandidates} | " +
+            $"CloseCandidates=[{string.Join(", ", boostPlan.CloseCandidates)}]");
+
         Console.Out.Flush();
     }
 }

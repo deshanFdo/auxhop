@@ -292,20 +292,50 @@ internal sealed partial class IslandWindow
         }
         else // IslandPage.Battery
         {
-            float midX = cx + contentW * 0.5f;
-            float startX = _settings.ShowBluetoothBatteries && _btBatteries.Count > 0 ? midX - 74f : midX - 34f;
-            float cy = y + 9f;
+            const float boostW = 62f;
+            const float boostH = 24f;
+            float boostX = cx + contentW - boostW - 4f;
+            float boostY = y + (h - boostH) * 0.5f;
+            float gaugesAreaW = Math.Max(68f, contentW - boostW - 12f);
 
-            DrawMiniPillGauge(g, startX, cy, _laptopBatPct, p.TextPrimaryColor.WithAlpha(a), p);
-            string lapTxt = _laptopBatPct > 0 ? $"{(int)Math.Round(_laptopBatPct)}%" : "--%";
-            g.DrawText(lapTxt, startX + 30f, y + 11f, 38f, 22f, 11.4f, p.TextPrimaryColor.WithAlpha(a), bold: true);
-
-            if (_settings.ShowBluetoothBatteries && _btBatteries.Count > 0)
+            if (!string.IsNullOrEmpty(_pillBoostHudTitle))
             {
-                float bx = startX + 74f;
-                var bt0 = _btBatteries[0];
-                DrawMiniPillGauge(g, bx, cy, bt0.Percent, p.AccentColor.WithAlpha(a), p);
-                g.DrawText($"{bt0.Percent:0}%", bx + 30f, y + 11f, 38f, 22f, 11.4f, p.TextSecondaryColor.WithAlpha(a), bold: true);
+                g.DrawText(_pillBoostHudTitle!, cx, y + 6.5f, gaugesAreaW, 17f, 11.2f, p.AccentColor.WithAlpha(a), bold: true, ellipsis: true);
+                g.DrawText(_pillBoostHudSub ?? string.Empty, cx, y + 23.5f, gaugesAreaW, 15f, 9.4f, p.TextMutedColor.WithAlpha(a), ellipsis: true);
+            }
+            else
+            {
+                bool hasBt = _settings.ShowBluetoothBatteries && _btBatteries.Count > 0;
+                float totalGaugesW = hasBt ? 140f : 68f;
+                float startX = cx + Math.Max(2f, (gaugesAreaW - totalGaugesW) * 0.5f);
+                float cy = y + 9f;
+
+                DrawMiniPillGauge(g, startX, cy, _laptopBatPct, p.TextPrimaryColor.WithAlpha(a), p);
+                string lapTxt = _laptopBatPct > 0 ? $"{(int)Math.Round(_laptopBatPct)}%" : "--%";
+                g.DrawText(lapTxt, startX + 30f, y + 11f, 38f, 22f, 11.4f, p.TextPrimaryColor.WithAlpha(a), bold: true);
+
+                if (hasBt)
+                {
+                    float bx = startX + 74f;
+                    var bt0 = _btBatteries[0];
+                    DrawMiniPillGauge(g, bx, cy, bt0.Percent, p.AccentColor.WithAlpha(a), p);
+                    g.DrawText($"{bt0.Percent:0}%", bx + 30f, y + 11f, 38f, 22f, 11.4f, p.TextSecondaryColor.WithAlpha(a), bold: true);
+                }
+            }
+
+            if (registerHits)
+            {
+                UiWidgets.DrawKeycapButton(
+                    g, _hits, "pill.boost",
+                    boostX, boostY, boostW, boostH,
+                    _boostInFlight ? "..." : "Boost",
+                    _hits.HoveredId == "pill.boost",
+                    p,
+                    () => _ = RunSystemBoostAsync(),
+                    accentTint: true,
+                    fontSize: 9.4f,
+                    glyph: VectorGlyph.Bolt,
+                    enabled: !_boostInFlight);
             }
         }
     }
@@ -1111,15 +1141,36 @@ internal sealed partial class IslandWindow
         return y + panelH + 6f;
     }
 
+    private float MeasureBatteryTopCardHeight()
+    {
+        bool showTopRow = _settings.ShowLaptopBattery || _settings.ShowBluetoothBatteries;
+        float h = 40f;
+        if (showTopRow) h += 94f;
+        if (_settings.ShowSystemStats) h += showTopRow ? 78f : 68f;
+        h += 30f; // boost summary strip + bottom breathing space
+        return h;
+    }
+
     private void DrawBatteryPowerPage(GdiPlusContext g, float x, float y, float w, ThemePalette p)
     {
         bool showTopRow = _settings.ShowLaptopBattery || _settings.ShowBluetoothBatteries;
-        float topCardH = showTopRow && _settings.ShowSystemStats ? 214f : 132f;
+        float topCardH = MeasureBatteryTopCardHeight();
         g.FillRoundRect(x, y, w, topCardH, 16f, p.RackColor);
         g.DrawRoundRect(x, y, w, topCardH, 16f, p.BorderColor, 1f);
 
         float cy = y + 11f;
-        g.DrawText("POWER & DEVICES", x + 14f, cy + 2f, w - 114f, 15f, 9.6f, p.TextMutedColor, bold: true);
+        g.DrawText("POWER & DEVICES", x + 14f, cy + 2f, w - 188f, 15f, 9.6f, p.TextMutedColor, bold: true, ellipsis: true);
+        UiWidgets.DrawKeycapButton(
+            g, _hits, "pwr.boost",
+            x + w - 170f, cy - 1f, 72f, 22f,
+            _boostInFlight ? "..." : "Boost",
+            _hits.HoveredId == "pwr.boost",
+            p,
+            () => _ = RunSystemBoostAsync(),
+            accentTint: true,
+            fontSize: 9.4f,
+            glyph: VectorGlyph.Bolt,
+            enabled: !_boostInFlight);
         UiWidgets.DrawKeycapButton(g, _hits, "pwr.dvd", x + w - 92f, cy - 1f, 80f, 22f, "DVD Sleep", _hits.HoveredId == "pwr.dvd", p, StartDvdScreensaver, fontSize: 9.4f);
         cy += 27f;
 
@@ -1161,7 +1212,11 @@ internal sealed partial class IslandWindow
             UiWidgets.DrawCircularGauge(g, x + 104f, cy, 48f, _cpuPct, p.AccentColor, "CPU", $"{(int)Math.Round(_cpuPct)}%", p);
             g.DrawText(_clockText, x + 158f, cy + 6f, w - 170f, 26f, 16.5f, p.TextPrimaryColor, bold: true, hAlign: 2);
             g.DrawText(_dateText, x + 158f, cy + 32f, w - 170f, 16f, 10.2f, p.TextMutedColor, hAlign: 2);
+            cy += showTopRow ? 67f : 68f;
         }
+
+        g.DrawLine(x + 14f, cy, x + w - 14f, cy, p.DividerColor, 1f);
+        g.DrawText(_boostStatusText, x + 14f, cy + 7f, w - 28f, 16f, 9.4f, _boostInFlight ? p.AccentColor : p.TextMutedColor, ellipsis: true);
 
         y += topCardH + 7f;
 
@@ -1372,8 +1427,7 @@ internal sealed partial class IslandWindow
         }
         else // Power & Displays
         {
-            bool showTopRow = _settings.ShowLaptopBattery || _settings.ShowBluetoothBatteries;
-            double topCard = (showTopRow && _settings.ShowSystemStats ? 214 : 132) + 10;
+            double topCard = MeasureBatteryTopCardHeight() + 10;
             double brightH = _settings.ShowScreenBrightness
                 ? 38 + (_displayRows.Count == 0 ? 28 : Math.Min(164, _displayRows.Count * 46)) + 6
                 : 0;
